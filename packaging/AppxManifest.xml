@@ -2,9 +2,8 @@
 <!--
   MSIX manifest for DriveFlow.
 
-  Local development: Publisher="CN=DriveFlow" matches packaging\build-msix.ps1.
-  Store submission: replace Identity Name and Publisher with the values shown in
-  Partner Center (Product identity) before packing.
+  Identity は Partner Center で予約した名前の実値。
+  Store ID: 9MTXT2DWFQSS / Package Family Name: tonbiattack.DriveFlow_e28ksxe3fc9w4
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -14,14 +13,14 @@
   IgnorableNamespaces="uap uap5 rescap">
 
   <Identity
-    Name="DriveFlow"
-    Publisher="CN=DriveFlow"
-    Version="2.1.0.0"
+    Name="tonbiattack.DriveFlow"
+    Publisher="CN=2F14A66E-02DF-43E2-93E0-5C5900B38D2E"
+    Version="2.1.2.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
     <DisplayName>DriveFlow</DisplayName>
-    <PublisherDisplayName>DriveFlow</PublisherDisplayName>
+    <PublisherDisplayName>tonbiattack</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 

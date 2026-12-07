@@ -20,11 +20,23 @@ Partner Center 側の作業をまとめます。
    `packaging/AppxManifest.xml` の `Identity` をその値に置き換える
 
 ```xml
-<Identity Name="<Partner Center の値>"
-          Publisher="<Partner Center の発行元>"
-          Version="2.1.1.0"
+<Identity Name="tonbiattack.DriveFlow"
+          Publisher="CN=2F14A66E-02DF-43E2-93E0-5C5900B38D2E"
+          Version="2.1.2.0"
           ProcessorArchitecture="x64" />
 ```
+
+予約済みの値（2026-12-07 時点）:
+
+| 項目 | 値 |
+| --- | --- |
+| Store ID | 9MTXT2DWFQSS |
+| Identity Name | `tonbiattack.DriveFlow` |
+| Publisher | `CN=2F14A66E-02DF-43E2-93E0-5C5900B38D2E` |
+| Package Family Name | `tonbiattack.DriveFlow_e28ksxe3fc9w4` |
+| PublisherDisplayName | `tonbiattack` |
+
+名前の予約は 3 か月以内に提出しないと無効になります（2027-03-07 頃まで）。
 
 ## 3. ストアの掲載情報
 
