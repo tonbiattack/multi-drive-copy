@@ -82,22 +82,32 @@ pub fn current_exe() -> PathBuf {
 
 /// Stable launch target for shortcuts created by this process.
 ///
-/// An MSIX-installed build runs from `...\WindowsApps\...`, a directory whose
-/// path changes with every update. In that case the package's app-execution
-/// alias is the durable entry point; outside a package the running executable
-/// is used directly.
+/// An MSIX-installed build runs from a directory whose path changes with every
+/// update (and a development `Add-AppxPackage -Register` install runs from a
+/// build folder). Inside a package the app-execution alias is the durable entry
+/// point; outside a package the running executable is used directly.
 pub fn launcher_target() -> PathBuf {
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    launcher_target_for(&current_exe(), local.as_deref())
+    launcher_target_for(&current_exe(), local.as_deref(), has_package_identity())
+}
+
+/// Whether this process runs with MSIX package identity, i.e. was started from
+/// an installed (Store or registered) package rather than a loose exe.
+fn has_package_identity() -> bool {
+    use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
+    use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+    let mut length = 0u32;
+    let result = unsafe { GetCurrentPackageFullName(&mut length, None) };
+    result != APPMODEL_ERROR_NO_PACKAGE
 }
 
 /// Pure helper behind [`launcher_target`] so the packaged path can be tested.
-pub(crate) fn launcher_target_for(exe: &Path, local_appdata: Option<&Path>) -> PathBuf {
-    let inside_package = exe
-        .to_string_lossy()
-        .to_ascii_lowercase()
-        .contains("\\windowsapps\\");
-    if inside_package && let Some(local) = local_appdata {
+pub(crate) fn launcher_target_for(
+    exe: &Path,
+    local_appdata: Option<&Path>,
+    packaged: bool,
+) -> PathBuf {
+    if packaged && let Some(local) = local_appdata {
         let alias = local.join(r"Microsoft\WindowsApps\driveflow.exe");
         if alias.exists() {
             return alias;
@@ -133,14 +143,25 @@ mod tests {
         let alias = alias_dir.join("driveflow.exe");
         std::fs::write(&alias, b"stub").unwrap();
 
-        let exe = Path::new(r"C:\Program Files\WindowsApps\DriveFlow_2.1.0.0_x64__abc\mdcw.exe");
-        assert_eq!(launcher_target_for(exe, Some(&local)), alias);
+        // Store install and development register both report package identity,
+        // so the alias is preferred even when the exe lives outside WindowsApps.
+        let exe = Path::new(r"C:\build\layout\mdcw.exe");
+        assert_eq!(launcher_target_for(exe, Some(&local), true), alias);
+        let _ = std::fs::remove_dir_all(&local);
+    }
+
+    #[test]
+    fn packaged_without_alias_falls_back_to_exe() {
+        let local = std::env::temp_dir().join("mdc-alias-missing");
+        std::fs::create_dir_all(&local).unwrap();
+        let exe = Path::new(r"C:\build\layout\mdcw.exe");
+        assert_eq!(launcher_target_for(exe, Some(&local), true), exe);
         let _ = std::fs::remove_dir_all(&local);
     }
 
     #[test]
     fn unpackaged_build_uses_its_own_exe() {
         let exe = Path::new(r"C:\Apps\MultiDriveCopy\mdcw.exe");
-        assert_eq!(launcher_target_for(exe, None), exe.to_path_buf());
+        assert_eq!(launcher_target_for(exe, None, false), exe.to_path_buf());
     }
 }

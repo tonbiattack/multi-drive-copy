@@ -181,7 +181,7 @@ MSIX 版は「送る」のショートカットを自動では消しません。
 
 ```powershell
 cargo build --release        # mdcw.exe（GUI）/ mdc.exe（コンソール）
-cargo test                   # 33 件
+cargo test                   # 35 件
 cargo fmt
 ```
 
@@ -203,3 +203,5 @@ Microsoft Store への提出準備は [`docs/store-publishing.md`](docs/store-pu
 ## ライセンス
 
 MIT。詳細は [LICENSE](LICENSE) を参照してください。
+
+プライバシーポリシー: <https://tonbiattack.github.io/multi-drive-copy/privacy.html>
