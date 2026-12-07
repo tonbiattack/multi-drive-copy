@@ -1,24 +1,100 @@
-﻿$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms
-$source = Join-Path $PSScriptRoot 'MultiDriveCopy.ps1'
-if (!(Test-Path -LiteralPath $source)) { throw 'MultiDriveCopy.ps1 が見つかりません。' }
-$coreSource = Join-Path $PSScriptRoot 'MultiDriveCopy.Core.ps1'
-if (!(Test-Path -LiteralPath $coreSource)) { throw 'MultiDriveCopy.Core.ps1 が見つかりません。' }
+﻿#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Multi Drive Copy をビルドしてインストールします。
+.DESCRIPTION
+    cargo build --release を実行し、mdc.exe / mdcw.exe を
+    %LOCALAPPDATA%\Programs\MultiDriveCopy へ配置します。
+    その後、「送る」とスタートメニューにショートカットを作成します。
+#>
+[CmdletBinding()]
+param(
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = 'Stop'
+
+$root = $PSScriptRoot
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\MultiDriveCopy'
-New-Item -ItemType Directory -Path $installDir -Force | Out-Null
-$target = Join-Path $installDir 'MultiDriveCopy.ps1'
-Copy-Item -LiteralPath $source -Destination $target -Force
-Copy-Item -LiteralPath $coreSource -Destination (Join-Path $installDir 'MultiDriveCopy.Core.ps1') -Force
-. (Join-Path $PSScriptRoot 'MultiDriveCopy.Core.ps1')
-# The main entries: one-click run of the default preset, and the settings form.
-Sync-MainSendToShortcuts -TargetScript $target
+$guiPath = Join-Path $installDir 'mdcw.exe'
+$sendTo = Join-Path $env:APPDATA 'Microsoft\Windows\SendTo'
+$startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 $settingsPath = Join-Path $env:APPDATA 'MultiDriveCopy\presets.json'
-$presets = @()
+
+if (-not $SkipBuild) {
+    Write-Host 'ビルドしています ...'
+    Push-Location $root
+    try {
+        cargo build --release --locked
+        if ($LASTEXITCODE -ne 0) {
+            throw "cargo build に失敗しました (exit $LASTEXITCODE)"
+        }
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+$releaseDir = Join-Path $root 'target\release'
+foreach ($name in @('mdc.exe', 'mdcw.exe')) {
+    $source = Join-Path $releaseDir $name
+    if (-not (Test-Path -LiteralPath $source)) {
+        throw "$source が見つかりません。先にビルドしてください。"
+    }
+}
+
+Get-Process -Name 'mdcw', 'mdc' -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Milliseconds 300
+
+New-Item -ItemType Directory -Force -Path $installDir, $sendTo, $startMenu | Out-Null
+foreach ($name in @('mdc.exe', 'mdcw.exe')) {
+    Copy-Item -LiteralPath (Join-Path $releaseDir $name) -Destination $installDir -Force
+}
+
+$shell = New-Object -ComObject WScript.Shell
+function New-AppShortcut {
+    param([string]$Path, [string]$Arguments, [string]$Description)
+    $shortcut = $shell.CreateShortcut($Path)
+    $shortcut.TargetPath = $guiPath
+    $shortcut.Arguments = $Arguments
+    $shortcut.WorkingDirectory = $installDir
+    $shortcut.Description = $Description
+    $shortcut.IconLocation = "$guiPath,0"
+    $shortcut.Save()
+}
+
+# 以前のバージョンが作った「送る」項目は消してから作り直す
+Get-ChildItem -LiteralPath $sendTo -Filter '*.lnk' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like 'E F G に一括コピー*' } |
+    Remove-Item -Force
+
+New-AppShortcut -Path (Join-Path $sendTo 'E F G に一括コピー.lnk') -Arguments '' `
+    -Description '既定パターンでコピーし、検証してごみ箱へ移動します'
+New-AppShortcut -Path (Join-Path $sendTo 'E F G に一括コピー（設定）.lnk') -Arguments '-OpenSettings' `
+    -Description 'Multi Drive Copy の設定を開きます'
+
 if (Test-Path -LiteralPath $settingsPath) {
     try {
-        $saved = Get-PresetSettings $settingsPath
-        $presets = @($saved.presets)
-    } catch { $presets = @() }
+        $json = [IO.File]::ReadAllText($settingsPath)
+        $data = $json | ConvertFrom-Json
+        foreach ($preset in @($data.presets)) {
+            if (-not $preset.name) { continue }
+            $linkName = 'E F G に一括コピー - {0}.lnk' -f $preset.name
+            $arguments = '-Preset "{0}"' -f $preset.name
+            New-AppShortcut -Path (Join-Path $sendTo $linkName) -Arguments $arguments `
+                -Description ("パターン「{0}」でコピーします" -f $preset.name)
+        }
+    }
+    catch {
+        Write-Warning "presets.json を読めなかったため、パターンごとのショートカットは作りませんでした: $($_.Exception.Message)"
+    }
 }
-Sync-PresetSendToShortcuts -TargetScript $target -Presets $presets
-[System.Windows.Forms.MessageBox]::Show("インストールしました。複数選択 → 右クリック → 送る から、「E F G に一括コピー」で既定パターンを1回で実行できます。設定は「E F G に一括コピー（設定）」から開けます。", 'Multi Drive Copy', 'OK', 'Information') | Out-Null
+
+New-AppShortcut -Path (Join-Path $startMenu 'Multi Drive Copy（設定）.lnk') -Arguments '-OpenSettings' `
+    -Description 'Multi Drive Copy の設定を開きます'
+
+Write-Host ''
+Write-Host 'インストールが完了しました。'
+Write-Host "  実行ファイル: $installDir"
+Write-Host '  使い方: 右クリック →「送る」→「E F G に一括コピー」'
+Write-Host '  設定:   右クリック →「送る」→「E F G に一括コピー（設定）」'
