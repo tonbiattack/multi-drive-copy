@@ -1,0 +1,78 @@
+# Microsoft Store への提出手順
+
+DriveFlow を Microsoft Store で公開するための手順です。
+コード側の準備（ドライブ選択の汎用化・表示名・MSIX）は済んでいる前提で、
+Partner Center 側の作業をまとめます。
+
+## 1. 開発者アカウント
+
+- 個人開発者の登録は 2025 年 9 月から無料
+  （https://learn.microsoft.com/ja-jp/windows/apps/publish/whats-new-individual-developer ）
+- 企業アカウントも 2026 年 5 月から無料
+  （https://blogs.windows.com/windowsdeveloper/2026/05/07/publish-to-microsoft-store-as-a-company-now-with-free-registration-and-faster-onboarding/ ）
+- Partner Center でアカウントを作成し、本人確認を済ませる
+
+## 2. アプリの登録
+
+1. Partner Center →「アプリとゲーム」→「新しい製品」→「MSIX または PWA アプリ」
+2. アプリ名は `DriveFlow` を予約
+3. 製品の ID（`Identity Name`）と `Publisher`（`CN=...`）が表示されるので、
+   `packaging/AppxManifest.xml` の `Identity` をその値に置き換える
+
+```xml
+<Identity Name="<Partner Center の値>"
+          Publisher="<Partner Center の発行元>"
+          Version="2.1.0.0"
+          ProcessorArchitecture="x64" />
+```
+
+## 3. ストアの掲載情報
+
+必要なもの:
+
+| 項目 | 内容 |
+| --- | --- |
+| 説明 | `docs/store-listing.md` の下書きを使用 |
+| スクリーンショット | 1366×768 以上、1〜10 枚。`docs/store-screenshots/` に配置 |
+| アプリのアイコン | `packaging/assets/` のもの（提出時に自動） |
+| カテゴリ | ユーティリティ / ファイル管理 |
+| 年齢レーティング | IARC の質問票に回答（暴力・成人向けコンテンツは無し） |
+| プライバシーポリシー | `docs/privacy.md` を GitHub Pages 等で公開した URL |
+| サポート情報 | https://github.com/tonbiattack/multi-drive-copy/issues |
+| ライセンス条項 | MIT（`LICENSE` へのリンクで可） |
+
+## 4. パッケージのアップロード
+
+1. Partner Center で新しい提出を作成
+2. 「パッケージ」で `packaging\build-msix.ps1` が生成した
+   `DriveFlow_<version>_x64.msix` をアップロード
+3. 検証（Windows App Certification Kit）の結果を確認
+4. 価格と配信地域を設定（無料 / 全世界）
+5. 「公開」を押す
+
+Store が署名・ホスティング・更新を担当するため、提出する MSIX は
+未署名（`-Sign` なし）で問題ありません。
+
+## 5. 公開後の更新
+
+1. `Cargo.toml` の `version` を上げる（例: 2.1.0 → 2.1.1）
+2. `packaging\build-msix.ps1` で `.msix` を作り直す
+3. Partner Center で新しい提出を作成し、パッケージを差し替える
+4. 変更点を「このバージョンの新機能」に書く
+
+## 6. 公開前チェックリスト
+
+- [ ] `cargo test` が全件成功する
+- [ ] `packaging\build-msix.ps1` が成功し、`.msix` ができる
+- [ ] `Add-AppxPackage -Register` で登録し、`driveflow.exe` から起動できる
+- [ ] 設定画面で任意のドライブを選び、コピーが動く
+- [ ] 「送る」の 3 項目が作られる（`ドライブに一括コピー` ほか）
+- [ ] MSIX 版で「送る」のターゲットが `driveflow.exe` になる
+- [ ] アンインストール後、`%APPDATA%\MultiDriveCopy` が残る（設定の引き継ぎ）
+- [ ] プライバシーポリシーの URL が開ける
+- [ ] スクリーンショットが最新の UI（DriveFlow 名・ドライブチップ）になっている
+
+## 7. 補足: winget での配布
+
+Store を使わない場合は、GitHub Releases の `.msix` またはポータブル zip を
+winget-pkgs に登録する方法もあります。MSIX の方が更新が楽です。

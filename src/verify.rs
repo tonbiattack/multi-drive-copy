@@ -306,7 +306,7 @@ fn format_size(bytes: u64) -> String {
 pub fn render_log(report: &VerificationReport) -> String {
     let mut out = String::new();
     out.push('\u{feff}');
-    out.push_str("Multi Drive Copy 検証ログ\n");
+    out.push_str("DriveFlow 検証ログ\n");
     let _ = writeln!(out, "生成日時: {}", format_timestamp());
     let _ = writeln!(
         out,

@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Multi Drive Copy をビルドしてインストールします。
+    DriveFlow をビルドしてインストールします。
 .DESCRIPTION
     cargo build --release を実行し、mdc.exe / mdcw.exe を
     %LOCALAPPDATA%\Programs\MultiDriveCopy へ配置します。
@@ -65,13 +65,13 @@ function New-AppShortcut {
 
 # 以前のバージョンが作った「送る」項目は消してから作り直す
 Get-ChildItem -LiteralPath $sendTo -Filter '*.lnk' -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -like 'E F G に一括コピー*' } |
+    Where-Object { $_.Name -like 'E F G に一括コピー*' -or $_.Name -like 'ドライブに一括コピー*' } |
     Remove-Item -Force
 
-New-AppShortcut -Path (Join-Path $sendTo 'E F G に一括コピー.lnk') -Arguments '' `
+New-AppShortcut -Path (Join-Path $sendTo 'ドライブに一括コピー.lnk') -Arguments '' `
     -Description '既定パターンでコピーし、検証してごみ箱へ移動します'
-New-AppShortcut -Path (Join-Path $sendTo 'E F G に一括コピー（設定）.lnk') -Arguments '-OpenSettings' `
-    -Description 'Multi Drive Copy の設定を開きます'
+New-AppShortcut -Path (Join-Path $sendTo 'ドライブに一括コピー（設定）.lnk') -Arguments '-OpenSettings' `
+    -Description 'DriveFlow の設定を開きます'
 
 if (Test-Path -LiteralPath $settingsPath) {
     try {
@@ -79,7 +79,7 @@ if (Test-Path -LiteralPath $settingsPath) {
         $data = $json | ConvertFrom-Json
         foreach ($preset in @($data.presets)) {
             if (-not $preset.name) { continue }
-            $linkName = 'E F G に一括コピー - {0}.lnk' -f $preset.name
+            $linkName = 'ドライブに一括コピー - {0}.lnk' -f $preset.name
             $arguments = '-Preset "{0}"' -f $preset.name
             New-AppShortcut -Path (Join-Path $sendTo $linkName) -Arguments $arguments `
                 -Description ("パターン「{0}」でコピーします" -f $preset.name)
@@ -90,11 +90,11 @@ if (Test-Path -LiteralPath $settingsPath) {
     }
 }
 
-New-AppShortcut -Path (Join-Path $startMenu 'Multi Drive Copy（設定）.lnk') -Arguments '-OpenSettings' `
-    -Description 'Multi Drive Copy の設定を開きます'
+New-AppShortcut -Path (Join-Path $startMenu 'DriveFlow（設定）.lnk') -Arguments '-OpenSettings' `
+    -Description 'DriveFlow の設定を開きます'
 
 Write-Host ''
 Write-Host 'インストールが完了しました。'
 Write-Host "  実行ファイル: $installDir"
-Write-Host '  使い方: 右クリック →「送る」→「E F G に一括コピー」'
-Write-Host '  設定:   右クリック →「送る」→「E F G に一括コピー（設定）」'
+Write-Host '  使い方: 右クリック →「送る」→「ドライブに一括コピー」'
+Write-Host '  設定:   右クリック →「送る」→「ドライブに一括コピー（設定）」'
