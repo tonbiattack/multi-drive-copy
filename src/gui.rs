@@ -479,10 +479,10 @@ impl App {
                     ui.add_space(10.0);
                     ui.separator();
                     ui.add_space(4.0);
-                    ui.small("・初回だけ確認ダイアログが出ます");
-                    ui.small("・検証に成功したコピー元だけをごみ箱へ移動します");
-                    ui.small("・260 文字を超える長いパスにも対応します");
-                    ui.small("・コピー先が未接続のときは、接続済みだけにコピーできます");
+                    ui.small("・初回だけ実行確認があります");
+                    ui.small("・検証成功分だけごみ箱へ");
+                    ui.small("・260 文字超の長いパスに対応");
+                    ui.small("・未接続は接続済みだけに");
                     ui.add_space(10.0);
                     ui.separator();
                     ui.add_space(4.0);
