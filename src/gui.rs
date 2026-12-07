@@ -35,9 +35,10 @@ pub struct App {
     selected: Option<usize>,
     name: String,
     relative: String,
-    drive_e: bool,
-    drive_f: bool,
-    drive_g: bool,
+    /// Drives ticked in the editor (uppercase letters).
+    drives: Vec<char>,
+    /// Drives Windows reported when the window opened (refreshed on demand).
+    available: Vec<char>,
     recycle: bool,
     is_default: bool,
     status: String,
@@ -64,11 +65,11 @@ pub fn run(startup: StartupMode, sources: Vec<PathBuf>, recycle_flag: bool) -> e
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([860.0, 660.0])
             .with_min_inner_size([640.0, 480.0])
-            .with_title("Multi Drive Copy"),
+            .with_title("DriveFlow"),
         ..Default::default()
     };
     eframe::run_native(
-        "Multi Drive Copy",
+        "DriveFlow",
         options,
         Box::new(move |cc| {
             install_fonts(&cc.egui_ctx);
@@ -111,6 +112,7 @@ impl App {
     fn new(startup: StartupMode, sources: Vec<PathBuf>, recycle_flag: bool) -> Self {
         let mut settings = Settings::load_default().unwrap_or_default();
         settings.prune_default();
+        let available = crate::drives::available();
         let (view, preset) = match &startup {
             StartupMode::Preset(name) => (View::Run, Some(name.clone())),
             StartupMode::Settings => (View::Settings, None),
@@ -121,9 +123,8 @@ impl App {
             selected: None,
             name: String::new(),
             relative: String::new(),
-            drive_e: true,
-            drive_f: false,
-            drive_g: false,
+            drives: Vec::new(),
+            available,
             recycle: false,
             is_default: false,
             status: String::new(),
@@ -160,6 +161,10 @@ impl App {
             app.selected = Some(index);
         }
         app.sync_editor_from_selection();
+        // Keep the "Send To" entries present and pointing at a stable launcher.
+        // Packaged (MSIX) builds have no installer script, so this is the only
+        // place that creates them; failures here must not stop the window.
+        let _ = sync_send_to(&app.settings);
         app
     }
 
@@ -249,44 +254,33 @@ impl App {
     }
 
     fn sync_editor_from_selection(&mut self) {
+        self.available = crate::drives::available();
         if let Some(preset) = self.selection().cloned() {
             self.name = preset.name.clone();
             self.relative = preset.relative_display();
-            let letters = preset.drive_letters();
-            self.drive_e = letters.contains(&'E');
-            self.drive_f = letters.contains(&'F');
-            self.drive_g = letters.contains(&'G');
+            self.drives = preset.drive_letters();
             self.recycle = preset.recycle;
             self.is_default = self.settings.default_preset == preset.name;
         } else {
             self.name.clear();
             self.relative.clear();
-            self.drive_e = true;
-            self.drive_f = false;
-            self.drive_g = false;
+            self.drives = config::DEFAULT_DRIVES.to_vec();
             self.recycle = false;
             self.is_default = !self.settings.default_preset.is_empty();
         }
     }
 
     fn editor_preset(&self) -> Preset {
-        let mut letters = String::new();
-        if self.drive_e {
-            letters.push('E');
-        }
-        if self.drive_f {
-            letters.push('F');
-        }
-        if self.drive_g {
-            letters.push('G');
-        }
+        let mut letters: Vec<char> = self.drives.clone();
+        letters.sort_unstable();
+        letters.dedup();
         Preset {
             name: self.name.trim().to_string(),
             path: self.relative.trim().to_string(),
-            drives: if letters == "EFG" {
+            drives: if letters == config::DEFAULT_DRIVES {
                 Vec::new()
             } else {
-                letters.chars().map(|c| c.to_string()).collect()
+                letters.iter().map(|c| c.to_string()).collect()
             },
             recycle: self.recycle,
         }
@@ -430,7 +424,8 @@ impl App {
             .default_width(250.0)
             .min_width(190.0)
             .show(ctx, |ui| {
-                ui.heading("プリセット");
+                ui.heading("DriveFlow");
+                ui.small("コピー先のプリセット");
                 let names: Vec<(usize, String, bool)> = self
                     .settings
                     .presets
@@ -466,6 +461,35 @@ impl App {
                 );
             });
 
+        if ctx.input(|i| i.screen_rect.width()) >= 1050.0 {
+            egui::SidePanel::right("hints")
+                .resizable(false)
+                .default_width(270.0)
+                .show(ctx, |ui| {
+                    ui.add_space(6.0);
+                    ui.heading("使い方");
+                    ui.add_space(6.0);
+                    ui.label("1. プリセットを作る");
+                    ui.add_space(4.0);
+                    ui.label("2. 保存先とドライブを選ぶ");
+                    ui.add_space(4.0);
+                    ui.label("3. 「既定にする」を有効にして保存");
+                    ui.add_space(4.0);
+                    ui.label("4. 「送る」から 1 回で実行");
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                    ui.small("・初回だけ確認ダイアログが出ます");
+                    ui.small("・検証に成功したコピー元だけをごみ箱へ移動します");
+                    ui.small("・260 文字を超える長いパスにも対応します");
+                    ui.small("・コピー先が未接続のときは、接続済みだけにコピーできます");
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                    ui.small(format!("DriveFlow {}", env!("CARGO_PKG_VERSION")));
+                });
+        }
+
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading(if self.selected.is_some() {
                 "プリセットの編集"
@@ -482,11 +506,47 @@ impl App {
                     ui.label("保存先の相対パス");
                     ui.text_edit_singleline(&mut self.relative);
                     ui.end_row();
-                    ui.label("ドライブ");
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut self.drive_e, "E:");
-                        ui.checkbox(&mut self.drive_f, "F:");
-                        ui.checkbox(&mut self.drive_g, "G:");
+                    ui.label("コピー先ドライブ");
+                    ui.vertical(|ui| {
+                        let mut refresh = false;
+                        ui.horizontal_wrapped(|ui| {
+                            for letter in self.available.clone() {
+                                let mut checked = self.drives.contains(&letter);
+                                if ui
+                                    .toggle_value(&mut checked, crate::drives::label(letter))
+                                    .changed()
+                                {
+                                    if checked {
+                                        self.drives.push(letter);
+                                    } else {
+                                        self.drives.retain(|current| *current != letter);
+                                    }
+                                }
+                            }
+                            if self.available.is_empty() {
+                                ui.label("ドライブが見つかりません");
+                            }
+                            if ui.small_button("再検出").clicked() {
+                                refresh = true;
+                            }
+                        });
+                        if refresh {
+                            self.available = crate::drives::available();
+                        }
+                        // Remembered letters that are offline right now stay visible.
+                        let offline: Vec<char> = self
+                            .drives
+                            .iter()
+                            .copied()
+                            .filter(|letter| !self.available.contains(letter))
+                            .collect();
+                        if !offline.is_empty() {
+                            ui.small(format!(
+                                "未接続: {}（設定には保存されます）",
+                                crate::drives::list_label(&offline)
+                            ));
+                        }
+                        ui.small("未指定なら E: F: G: を使います");
                     });
                     ui.end_row();
                     ui.label("");
@@ -498,7 +558,7 @@ impl App {
                     ui.label("");
                     ui.vertical(|ui| {
                         ui.checkbox(&mut self.is_default, "このパターンを既定にする");
-                        ui.small("「送る」→ E F G に一括コピー だけで実行できる");
+                        ui.small("「送る」→ ドライブに一括コピー だけで実行できる");
                     });
                     ui.end_row();
                 });
@@ -512,6 +572,16 @@ impl App {
                     self.status = "「送る」を更新しました。".to_string();
                 }
             });
+            ui.horizontal(|ui| {
+                if ui.button("「送る」項目を削除").clicked() {
+                    match remove_send_to() {
+                        Ok(count) => {
+                            self.status = format!("「送る」項目を {count} 件削除しました。")
+                        }
+                        Err(error) => self.status = format!("削除できませんでした: {error}"),
+                    }
+                }
+            });
             ui.separator();
             ui.label(&self.status);
             ui.add_space(6.0);
@@ -521,7 +591,11 @@ impl App {
                 env!("CARGO_PKG_VERSION")
             ));
             if let Some(preset) = self.selection().cloned() {
-                ui.small(format!("コピー先: {}", preset.relative_display()));
+                ui.small(format!(
+                    "コピー先: {} （{}）",
+                    preset.relative_display(),
+                    crate::drives::list_label(&preset.drive_letters())
+                ));
             }
         });
     }
@@ -693,6 +767,14 @@ impl eframe::App for App {
                 if self.error.is_some() {
                     self.draw_error(ctx);
                 } else {
+                    // Keep a light backdrop behind the confirm dialog.
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(60.0);
+                            ui.heading("実行の準備");
+                            ui.label("内容を確認してから実行してください。");
+                        });
+                    });
                     self.draw_confirm(ctx);
                     if self.pending.is_none() && !self.started {
                         self.draw_error(ctx);
@@ -740,31 +822,82 @@ fn open_with_default(path: &std::path::Path) -> std::io::Result<()> {
         .map(|_| ())
 }
 
+/// Remove every "Send To" entry this app owns (used before uninstalling).
+pub fn remove_send_to() -> anyhow::Result<usize> {
+    let send_to = crate::shortcuts::send_to_dir()
+        .ok_or_else(|| anyhow::anyhow!("send to が見つかりません"))?;
+    let mut removed = 0usize;
+    if let Ok(entries) = std::fs::read_dir(&send_to) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let owned = name == "ドライブに一括コピー.lnk"
+                || name == "ドライブに一括コピー（設定）.lnk"
+                || name.starts_with("ドライブに一括コピー - ")
+                || name == "E F G に一括コピー.lnk"
+                || name == "E F G に一括コピー（設定）.lnk"
+                || name.starts_with("E F G に一括コピー - ");
+            if name.ends_with(".lnk") && owned && std::fs::remove_file(entry.path()).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    Ok(removed)
+}
+
 /// Recreate the two "send to" entries plus one entry per preset.
+///
+/// The names are drive agnostic: which drives receive the copy is decided by
+/// the preset, not by the shortcut name.
 pub fn sync_send_to(settings: &Settings) -> anyhow::Result<()> {
     let send_to = crate::shortcuts::send_to_dir()
         .ok_or_else(|| anyhow::anyhow!("send to が見つかりません"))?;
-    let exe = crate::shortcuts::current_exe();
+    let target = crate::shortcuts::launcher_target();
+    let generic_preset_prefix = "ドライブに一括コピー - ";
+
+    // Remove the old E/F/G names and shortcuts of deleted presets so the menu
+    // never keeps two copies of the same action.
+    let mut removed = 0usize;
+    if let Ok(entries) = std::fs::read_dir(&send_to) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let legacy = name == "E F G に一括コピー.lnk"
+                || name == "E F G に一括コピー（設定）.lnk"
+                || name.starts_with("E F G に一括コピー - ");
+            let stale_preset = name.starts_with(generic_preset_prefix)
+                && name.ends_with(".lnk")
+                && !settings
+                    .presets
+                    .iter()
+                    .any(|preset| name == format!("{generic_preset_prefix}{}.lnk", preset.name));
+            if name.ends_with(".lnk") && (legacy || stale_preset) {
+                if std::fs::remove_file(entry.path()).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+    let _ = removed;
+
     crate::shortcuts::create_shortcut(
-        &send_to.join("E F G に一括コピー.lnk"),
-        &exe,
+        &send_to.join("ドライブに一括コピー.lnk"),
+        &target,
         "",
         "既定パターンを1回で実行",
         None,
     )?;
     crate::shortcuts::create_shortcut(
-        &send_to.join("E F G に一括コピー（設定）.lnk"),
-        &exe,
+        &send_to.join("ドライブに一括コピー（設定）.lnk"),
+        &target,
         "-OpenSettings",
         "設定画面を開く",
         None,
     )?;
     for preset in &settings.presets {
-        let name = format!("E F G に一括コピー - {}.lnk", preset.name);
+        let name = format!("{generic_preset_prefix}{}.lnk", preset.name);
         let arguments = format!("-Preset \"{}\"", preset.name);
         crate::shortcuts::create_shortcut(
             &send_to.join(name),
-            &exe,
+            &target,
             &arguments,
             "プリセットへコピー",
             None,

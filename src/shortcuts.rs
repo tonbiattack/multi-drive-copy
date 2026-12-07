@@ -80,6 +80,32 @@ pub fn current_exe() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("mdc.exe"))
 }
 
+/// Stable launch target for shortcuts created by this process.
+///
+/// An MSIX-installed build runs from `...\WindowsApps\...`, a directory whose
+/// path changes with every update. In that case the package's app-execution
+/// alias is the durable entry point; outside a package the running executable
+/// is used directly.
+pub fn launcher_target() -> PathBuf {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    launcher_target_for(&current_exe(), local.as_deref())
+}
+
+/// Pure helper behind [`launcher_target`] so the packaged path can be tested.
+pub(crate) fn launcher_target_for(exe: &Path, local_appdata: Option<&Path>) -> PathBuf {
+    let inside_package = exe
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .contains("\\windowsapps\\");
+    if inside_package && let Some(local) = local_appdata {
+        let alias = local.join(r"Microsoft\WindowsApps\driveflow.exe");
+        if alias.exists() {
+            return alias;
+        }
+    }
+    exe.to_path_buf()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,5 +123,24 @@ mod tests {
     fn make_shortcut(lnk: &Path) -> Result<()> {
         let exe = std::env::current_exe().unwrap();
         create_shortcut(lnk, &exe, "--probe", "probe shortcut", None)
+    }
+
+    #[test]
+    fn packaged_build_uses_the_execution_alias() {
+        let local = std::env::temp_dir().join("mdc-alias-test");
+        let alias_dir = local.join(r"Microsoft\WindowsApps");
+        std::fs::create_dir_all(&alias_dir).unwrap();
+        let alias = alias_dir.join("driveflow.exe");
+        std::fs::write(&alias, b"stub").unwrap();
+
+        let exe = Path::new(r"C:\Program Files\WindowsApps\DriveFlow_2.1.0.0_x64__abc\mdcw.exe");
+        assert_eq!(launcher_target_for(exe, Some(&local)), alias);
+        let _ = std::fs::remove_dir_all(&local);
+    }
+
+    #[test]
+    fn unpackaged_build_uses_its_own_exe() {
+        let exe = Path::new(r"C:\Apps\MultiDriveCopy\mdcw.exe");
+        assert_eq!(launcher_target_for(exe, None), exe.to_path_buf());
     }
 }

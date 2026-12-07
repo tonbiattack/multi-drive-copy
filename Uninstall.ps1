@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Multi Drive Copy をアンインストールします。
+    DriveFlow をアンインストールします。
 .DESCRIPTION
     実行ファイル、スタートメニュー、「送る」のショートカットを削除します。
     設定ファイル (%APPDATA%\MultiDriveCopy\presets.json) は残します。
@@ -23,14 +23,14 @@ if (Test-Path -LiteralPath $installDir) {
     Write-Host "削除しました: $installDir"
 }
 
-$startLink = Join-Path $startMenu 'Multi Drive Copy（設定）.lnk'
+$startLink = Join-Path $startMenu 'DriveFlow（設定）.lnk'
 if (Test-Path -LiteralPath $startLink) {
     Remove-Item -LiteralPath $startLink -Force
     Write-Host "削除しました: $startLink"
 }
 
 Get-ChildItem -LiteralPath $sendTo -Filter '*.lnk' -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -like 'E F G に一括コピー*' } |
+    Where-Object { $_.Name -like 'E F G に一括コピー*' -or $_.Name -like 'ドライブに一括コピー*' } |
     ForEach-Object {
         Remove-Item -LiteralPath $_.FullName -Force
         Write-Host "削除しました: $($_.FullName)"
