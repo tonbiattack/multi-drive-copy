@@ -516,8 +516,9 @@ impl App {
             ui.label(&self.status);
             ui.add_space(6.0);
             ui.small(format!(
-                "設定ファイル: {}",
-                config::settings_path().display()
+                "設定ファイル: {}　（バージョン {}）",
+                config::settings_path().display(),
+                env!("CARGO_PKG_VERSION")
             ));
             if let Some(preset) = self.selection().cloned() {
                 ui.small(format!("コピー先: {}", preset.relative_display()));
