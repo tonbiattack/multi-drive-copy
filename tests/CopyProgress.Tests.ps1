@@ -132,8 +132,7 @@ Describe 'copy progress helpers' {
         (Test-Path -LiteralPath (Join-Path $sendTo 'E F G に一括コピー - Archive.lnk')) | Should Be $true
     }
 
-    It 'round-trips the recycle flag through preset settings' {
-        $settingsPath = Join-Path $TestDrive 'recycle-presets.json'
+    It 'round-trips the recycle flag through preset settings' {        $settingsPath = Join-Path $TestDrive 'recycle-presets.json'
         Save-PresetSettings $settingsPath ([ordered]@{ Daily = 'Backup\Daily'; Archive = 'Backup\Archive' }) 'Daily' @{ Daily = @('E') } @{ Archive = $true }
 
         $settings = Get-PresetSettings $settingsPath
@@ -142,6 +141,58 @@ Describe 'copy progress helpers' {
         $archive = @($settings.presets | Where-Object { $_.name -eq 'Archive' })[0]
         $daily.recycle | Should BeNullOrEmpty
         $archive.recycle | Should Be $true
+    }
+
+    It 'round-trips the default preset and omits it when unset' {
+        $settingsPath = Join-Path $TestDrive 'default-presets.json'
+        Save-PresetSettings $settingsPath ([ordered]@{ Daily = 'Backup\Daily'; Archive = 'Backup\Archive' }) 'Daily' @{ Daily = @('E') } @{ Archive = $true } 'Archive'
+
+        $settings = Get-PresetSettings $settingsPath
+        $settings.defaultPreset | Should Be 'Archive'
+
+        Save-PresetSettings $settingsPath ([ordered]@{ Daily = 'Backup\Daily' }) 'Daily'
+        $legacy = Get-PresetSettings $settingsPath
+        $legacy.defaultPreset | Should BeNullOrEmpty
+    }
+
+    It 'does not record a default preset that is not saved' {
+        $settingsPath = Join-Path $TestDrive 'stale-default.json'
+        Save-PresetSettings $settingsPath ([ordered]@{ Daily = 'Backup\Daily' }) 'Daily' @{} @{} 'Gone'
+
+        $settings = Get-PresetSettings $settingsPath
+        $settings.defaultPreset | Should BeNullOrEmpty
+    }
+
+    It 'creates the one-click and settings Send To entries' {
+        $sendTo = Join-Path $TestDrive 'SendToMain'
+        New-Item -ItemType Directory -Path $sendTo | Out-Null
+        $target = Join-Path $TestDrive 'MultiDriveCopy.ps1'
+        Set-Content -LiteralPath $target -Value '# test'
+
+        Sync-MainSendToShortcuts -TargetScript $target -SendToPath $sendTo
+
+        (Test-Path -LiteralPath (Join-Path $sendTo 'E F G に一括コピー.lnk')) | Should Be $true
+        (Test-Path -LiteralPath (Join-Path $sendTo 'E F G に一括コピー（設定）.lnk')) | Should Be $true
+        $plain = Get-ShortcutInfo (Join-Path $sendTo 'E F G に一括コピー.lnk')
+        $plain.Arguments | Should Not Match '-Preset'
+        $plain.Arguments | Should Not Match '-OpenSettings'
+        $settingsLink = Get-ShortcutInfo (Join-Path $sendTo 'E F G に一括コピー（設定）.lnk')
+        $settingsLink.Arguments | Should Match '-OpenSettings'
+        $settingsLink.TargetPath | Should Match 'powershell\.exe$'
+    }
+
+    It 'rewrites the main Send To entries on every sync' {
+        $sendTo = Join-Path $TestDrive 'SendToMainRepeat'
+        New-Item -ItemType Directory -Path $sendTo | Out-Null
+        $target = Join-Path $TestDrive 'MultiDriveCopy.ps1'
+        Set-Content -LiteralPath $target -Value '# test'
+        $stale = Join-Path $sendTo 'E F G に一括コピー.lnk'
+        [IO.File]::WriteAllText($stale, 'stale')
+
+        Sync-MainSendToShortcuts -TargetScript $target -SendToPath $sendTo
+        Sync-MainSendToShortcuts -TargetScript $target -SendToPath $sendTo
+
+        (Get-ShortcutInfo $stale).TargetPath | Should Match 'powershell\.exe$'
     }
 
     It 'returns the enumerated files for verification' {
@@ -164,6 +215,54 @@ Describe 'copy progress helpers' {
 
         $result.Count | Should Be 1
         $result[0] | Should Be $missing
+    }
+}
+
+Describe 'startup mode' {
+    $presets = @{ Daily = 'Backup\Daily'; Archive = 'Backup\Archive' }
+
+    It 'runs the configured default preset for a one-click launch with sources' {
+        $mode = Resolve-StartupMode -Preset '' -SourceListFile '' -DefaultPreset 'Archive' -Presets $presets -SourceCount 3
+
+        $mode.Mode | Should Be 'Preset'
+        $mode.Preset | Should Be 'Archive'
+    }
+
+    It 'opens the settings form when nothing is selected' {
+        $mode = Resolve-StartupMode -Preset '' -SourceListFile '' -DefaultPreset 'Archive' -Presets $presets -SourceCount 0
+
+        $mode.Mode | Should Be 'Settings'
+    }
+
+    It 'opens the settings form when no default preset is configured' {
+        $mode = Resolve-StartupMode -Preset '' -SourceListFile '' -DefaultPreset '' -Presets $presets -SourceCount 2
+
+        $mode.Mode | Should Be 'Settings'
+    }
+
+    It 'lets an explicit preset win over the default preset' {
+        $mode = Resolve-StartupMode -Preset 'Daily' -SourceListFile '' -DefaultPreset 'Archive' -Presets $presets -SourceCount 2
+
+        $mode.Mode | Should Be 'Preset'
+        $mode.Preset | Should Be 'Daily'
+    }
+
+    It 'opens the settings form for the settings Send To entry' {
+        $mode = Resolve-StartupMode -Preset '' -SourceListFile '' -OpenSettings -DefaultPreset 'Archive' -Presets $presets -SourceCount 2
+
+        $mode.Mode | Should Be 'Settings'
+    }
+
+    It 'opens the form for a source list manifest instead of running the default' {
+        $mode = Resolve-StartupMode -Preset '' -SourceListFile 'C:\manifest.json' -DefaultPreset 'Archive' -Presets $presets -SourceCount 2
+
+        $mode.Mode | Should Be 'Settings'
+    }
+
+    It 'opens the form when the stored default preset no longer exists' {
+        $mode = Resolve-StartupMode -Preset '' -SourceListFile '' -DefaultPreset 'Gone' -Presets $presets -SourceCount 2
+
+        $mode.Mode | Should Be 'Settings'
     }
 }
 

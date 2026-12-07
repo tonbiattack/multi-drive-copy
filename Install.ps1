@@ -10,16 +10,8 @@ $target = Join-Path $installDir 'MultiDriveCopy.ps1'
 Copy-Item -LiteralPath $source -Destination $target -Force
 Copy-Item -LiteralPath $coreSource -Destination (Join-Path $installDir 'MultiDriveCopy.Core.ps1') -Force
 . (Join-Path $PSScriptRoot 'MultiDriveCopy.Core.ps1')
-$sendTo = [Environment]::GetFolderPath('SendTo')
-$shortcut = Join-Path $sendTo 'E F G に一括コピー.lnk'
-$shell = New-Object -ComObject WScript.Shell
-$link = $shell.CreateShortcut($shortcut)
-$link.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-$link.Arguments = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $target + '"'
-$link.WorkingDirectory = $installDir
-$link.IconLocation = "$env:SystemRoot\System32\shell32.dll,3"
-$link.Description = '選択したファイル・フォルダを E F G の同一相対パスへコピー'
-$link.Save()
+# The main entries: one-click run of the default preset, and the settings form.
+Sync-MainSendToShortcuts -TargetScript $target
 $settingsPath = Join-Path $env:APPDATA 'MultiDriveCopy\presets.json'
 $presets = @()
 if (Test-Path -LiteralPath $settingsPath) {
@@ -29,4 +21,4 @@ if (Test-Path -LiteralPath $settingsPath) {
     } catch { $presets = @() }
 }
 Sync-PresetSendToShortcuts -TargetScript $target -Presets $presets
-[System.Windows.Forms.MessageBox]::Show("インストールしました。複数選択 → 右クリック → 送る から、設定してコピーするか保存済みパターンを直接実行できます。", 'Multi Drive Copy', 'OK', 'Information') | Out-Null
+[System.Windows.Forms.MessageBox]::Show("インストールしました。複数選択 → 右クリック → 送る から、「E F G に一括コピー」で既定パターンを1回で実行できます。設定は「E F G に一括コピー（設定）」から開けます。", 'Multi Drive Copy', 'OK', 'Information') | Out-Null

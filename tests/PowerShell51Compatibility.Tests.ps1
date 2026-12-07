@@ -56,5 +56,6 @@ Describe 'PowerShell 5.1 compatibility' {
         ($names -contains 'Preset') | Should Be $true
         ($names -contains 'SourceListFile') | Should Be $true
         ($names -contains 'Sources') | Should Be $true
+        ($names -contains 'OpenSettings') | Should Be $true
     }
 }

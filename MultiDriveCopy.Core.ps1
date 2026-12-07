@@ -420,7 +420,8 @@ function Save-PresetSettings {
         [System.Collections.IDictionary]$Presets,
         [string]$LastSelectedPreset,
         [System.Collections.IDictionary]$PresetDrives = $null,
-        [System.Collections.IDictionary]$PresetRecycle = $null
+        [System.Collections.IDictionary]$PresetRecycle = $null,
+        [string]$DefaultPreset = ''
     )
 
     New-Item -ItemType Directory -Path (Split-Path $Path) -Force | Out-Null
@@ -435,8 +436,39 @@ function Save-PresetSettings {
         }
         $entry
     })
-    $data = @{ presets = $presetData; lastSelectedPreset = $LastSelectedPreset } | ConvertTo-Json -Depth 5
-    [IO.File]::WriteAllText($Path, $data, (New-Object Text.UTF8Encoding($false)))
+    $data = @{ presets = $presetData; lastSelectedPreset = $LastSelectedPreset }
+    # 既定パターンは指定があるときだけ書き、旧形式のファイルと同じ形を保つ。
+    if ($DefaultPreset -and $Presets.Contains($DefaultPreset)) {
+        $data['defaultPreset'] = $DefaultPreset
+    }
+    $json = $data | ConvertTo-Json -Depth 5
+    [IO.File]::WriteAllText($Path, $json, (New-Object Text.UTF8Encoding($false)))
+}
+
+# Decides whether a launch runs a saved preset directly or shows the settings form.
+# The plain "Send To" entry runs the user's default preset so one right-click is
+# enough; the dedicated settings shortcut and external manifests always show the form.
+function Resolve-StartupMode {
+    param(
+        [string]$Preset,
+        [string]$SourceListFile,
+        [switch]$OpenSettings,
+        [string]$DefaultPreset,
+        [System.Collections.IDictionary]$Presets,
+        # A plain double-click of the script has nothing to copy, so it must open the form.
+        [int]$SourceCount = 0
+    )
+
+    if ($Preset) {
+        return [pscustomobject]@{ Mode = 'Preset'; Preset = $Preset }
+    }
+    if ($OpenSettings -or $SourceListFile) {
+        return [pscustomobject]@{ Mode = 'Settings'; Preset = $null }
+    }
+    if ($DefaultPreset -and $SourceCount -gt 0 -and $Presets -and $Presets.Contains($DefaultPreset)) {
+        return [pscustomobject]@{ Mode = 'Preset'; Preset = $DefaultPreset }
+    }
+    return [pscustomobject]@{ Mode = 'Settings'; Preset = $null }
 }
 
 function Resolve-CopyDestinations {
@@ -488,6 +520,35 @@ function ConvertTo-ShortcutFileName {
     return $safe
 }
 
+# Builds one shortcut at an ASCII-only staging path, then moves it into place.
+# WScript.Shell resolves shortcut paths through the ANSI code page, so a
+# non-ASCII "SendTo" path fails on systems whose code page cannot represent
+# it.
+function New-SendToShortcut {
+    param(
+        [string]$SendToPath,
+        [string]$FileName,
+        [string]$TargetScript,
+        [string]$Arguments,
+        [string]$Description,
+        [string]$StagingPath,
+        [int]$Index
+    )
+
+    $stagedPath = Join-Path $StagingPath ('shortcut-' + $Index + '.lnk')
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($stagedPath)
+    $link.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $link.Arguments = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $TargetScript + '"' + $Arguments
+    $link.WorkingDirectory = Split-Path -Parent $TargetScript
+    $link.IconLocation = "$env:SystemRoot\System32\shell32.dll,3"
+    $link.Description = $Description
+    $link.Save()
+    $target = Join-Path $SendToPath $FileName
+    Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+    [IO.File]::Move($stagedPath, $target)
+}
+
 function Sync-PresetSendToShortcuts {
     param(
         [string]$TargetScript,
@@ -507,10 +568,6 @@ function Sync-PresetSendToShortcuts {
     Get-ChildItem -LiteralPath $sendTo -Filter ($recyclePrefix + '*.lnk') -ErrorAction SilentlyContinue |
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 
-    $shell = New-Object -ComObject WScript.Shell
-    # WScript.Shell resolves shortcut paths through the ANSI code page, so a
-    # non-ASCII "SendTo" path fails on systems whose code page cannot represent
-    # it. Build each shortcut at an ASCII-only temp path, then move it into place.
     $staging = Join-Path ([IO.Path]::GetTempPath()) ('mdc-lnk-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $staging -Force | Out-Null
     $used = @{}
@@ -530,20 +587,53 @@ function Sync-PresetSendToShortcuts {
             }
             $used[$fileName.ToLowerInvariant()] = $true
 
-            $shortcutPath = Join-Path $sendTo (($(if ($recycle) { $recyclePrefix } else { $prefix })) + $fileName + '.lnk')
-            $stagedPath = Join-Path $staging ('shortcut-' + $used.Count + '.lnk')
-            $link = $shell.CreateShortcut($stagedPath)
-            $link.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-            $link.Arguments = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $TargetScript + '" -Preset "' + $name + '"'
-            $link.WorkingDirectory = Split-Path -Parent $TargetScript
-            $link.IconLocation = "$env:SystemRoot\System32\shell32.dll,3"
+            $description = '選択したファイル・フォルダを ' + $name + ' のコピー先へ一括コピー'
             if ($recycle) {
-                $link.Description = '選択したファイル・フォルダを ' + $name + ' のコピー先へ一括コピーし、検証後に元データをごみ箱へ移動'
-            } else {
-                $link.Description = '選択したファイル・フォルダを ' + $name + ' のコピー先へ一括コピー'
+                $description = '選択したファイル・フォルダを ' + $name + ' のコピー先へ一括コピーし、検証後に元データをごみ箱へ移動'
             }
-            $link.Save()
-            [IO.File]::Move($stagedPath, $shortcutPath)
+            $linkName = ($(if ($recycle) { $recyclePrefix } else { $prefix })) + $fileName + '.lnk'
+            New-SendToShortcut -SendToPath $sendTo -FileName $linkName -TargetScript $TargetScript `
+                -Arguments (' -Preset "' + $name + '"') -Description $description -StagingPath $staging -Index $used.Count
+        }
+    } finally {
+        Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Rebuilds the always-present "Send To" entries: the one-click entry that runs
+# the default preset, and the entry that opens the settings form.
+function Sync-MainSendToShortcuts {
+    param(
+        [string]$TargetScript,
+        [string]$SendToPath
+    )
+
+    if (-not $TargetScript -or -not (Test-Path -LiteralPath $TargetScript)) { return }
+    $sendTo = $SendToPath
+    if (-not $sendTo) { $sendTo = [Environment]::GetFolderPath('SendTo') }
+    if (-not $sendTo -or -not (Test-Path -LiteralPath $sendTo)) { return }
+
+    $entries = @(
+        [pscustomobject]@{
+            FileName = 'E F G に一括コピー.lnk'
+            Arguments = ''
+            Description = '既定パターンで E F G へ一括コピー（既定パターン未登録なら設定画面を開く）'
+        },
+        [pscustomobject]@{
+            FileName = 'E F G に一括コピー（設定）.lnk'
+            Arguments = ' -OpenSettings'
+            Description = 'コピー先パターンの登録・変更と、既定パターンの設定'
+        }
+    )
+
+    $staging = Join-Path ([IO.Path]::GetTempPath()) ('mdc-lnk-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $staging -Force | Out-Null
+    try {
+        $index = 0
+        foreach ($entry in $entries) {
+            $index++
+            New-SendToShortcut -SendToPath $sendTo -FileName $entry.FileName -TargetScript $TargetScript `
+                -Arguments $entry.Arguments -Description $entry.Description -StagingPath $staging -Index $index
         }
     } finally {
         Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue

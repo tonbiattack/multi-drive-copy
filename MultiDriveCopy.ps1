@@ -2,6 +2,7 @@
 param(
     [string]$Preset,
     [string]$SourceListFile,
+    [switch]$OpenSettings,
     [Parameter(ValueFromRemainingArguments=$true)][string[]]$Sources
 )
 $ErrorActionPreference='Stop'
@@ -16,6 +17,7 @@ $script:scriptPath=$PSCommandPath
 $script:presets=[ordered]@{}
 $script:presetDrives=@{}
 $script:presetRecycle=@{}
+$script:defaultPreset=''
 $script:all=$null
 $script:cancel=$false
 $script:copied=0
@@ -30,6 +32,7 @@ $script:lastPreset=$null
 $script:progressBar=$null
 $script:statusLabel=$null
 $script:copying=$false
+$script:syncingDefault=$false
 
 function Alert($message) {
     [Windows.Forms.MessageBox]::Show([string]$message, 'Multi Drive Copy', 'OK', 'Error') | Out-Null
@@ -42,7 +45,7 @@ function Relative($value) {
     return $p.TrimEnd('\')
 }
 function Persist {
-    Save-PresetSettings $script:settings $script:presets $script:lastPreset $script:presetDrives $script:presetRecycle
+    Save-PresetSettings $script:settings $script:presets $script:lastPreset $script:presetDrives $script:presetRecycle $script:defaultPreset
 }
 # Rebuilds the "SendTo" shortcuts so direct preset entries stay in sync with saved settings.
 function Update-SendToShortcuts {
@@ -63,6 +66,7 @@ if(Test-Path -LiteralPath $script:settings) {
             }
         }
         $script:lastPreset=[string]$saved.lastSelectedPreset
+        $script:defaultPreset=[string]$saved.defaultPreset
     } catch {Alert "保存設定を読めません: $_"}
 }
 if($script:presets.Count -eq 0){$script:presets['既定 (Backup)']='Backup'}
@@ -432,7 +436,7 @@ function Get-CopyVerificationResults([string[]]$Sources,[string[]]$Destinations,
     return @{ Results=@($topResults); FileResults=$fileResults; LogPath=$logPath }
 }
 # Copies without showing the settings form; only prompts when a decision is required.
-function Invoke-PresetCopy([string]$PresetName,[string[]]$Sources){
+function Invoke-PresetCopy([string]$PresetName,[string[]]$Sources,[switch]$ConfirmBeforeCopy){
     $progressForm=$null
     try{
         if(-not $script:presets.Contains($PresetName)){
@@ -462,8 +466,10 @@ function Invoke-PresetCopy([string]$PresetName,[string[]]$Sources){
         # Direct preset runs skip the settings window, so surface duplicates here.
         $check=Get-ZipDuplicateCheck -Sources $selected -Destinations $destinations
         $duplicateCounts=Get-ZipDuplicateCounts @($check.Reports)
-        if($missingDirectories.Count -or $duplicateCounts.WithDuplicate -gt 0 -or $duplicateCounts.Unconfirmed -gt 0){
+        $needsConfirm=$missingDirectories.Count -or $duplicateCounts.WithDuplicate -gt 0 -or $duplicateCounts.Unconfirmed -gt 0 -or $ConfirmBeforeCopy
+        if($needsConfirm){
             $question='コピー元: '+$selected.Count+' 項目'+[Environment]::NewLine+'コピー先: '+($destinations -join ', ')
+            if($ConfirmBeforeCopy){$question+=[Environment]::NewLine+'既定パターン: '+$PresetName}
             if($missingDirectories.Count){$question+=[Environment]::NewLine+'新規作成するフォルダ:'+[Environment]::NewLine+($missingDirectories -join [Environment]::NewLine)}
             if($duplicateCounts.WithDuplicate -gt 0){
                 $question+=[Environment]::NewLine+[Environment]::NewLine+'同名ZIPが '+$duplicateCounts.WithDuplicate+' 件あります。既定ではスキップし、上書きはしません。'
@@ -540,8 +546,13 @@ function Invoke-PresetCopy([string]$PresetName,[string[]]$Sources){
         Alert ('コピーエラー: '+$_.Exception.Message+' （途中までコピーされている場合があります）')
     }
 }
-if($Preset){
-    Invoke-PresetCopy $Preset $sourceItems
+if($script:defaultPreset -and -not $script:presets.Contains($script:defaultPreset)){$script:defaultPreset=''}
+# The plain "Send To" entry runs the default preset; the settings entry always opens the form.
+$startMode=Resolve-StartupMode -Preset $Preset -SourceListFile $SourceListFile -OpenSettings:$OpenSettings -DefaultPreset $script:defaultPreset -Presets $script:presets -SourceCount $sourceItems.Count
+if($startMode.Mode -eq 'Preset'){
+    # Only the automatic default run asks for confirmation; an explicit preset shortcut keeps its one-click behavior.
+    $confirm=(-not $Preset)
+    Invoke-PresetCopy $startMode.Preset $sourceItems -ConfirmBeforeCopy:$confirm
     return
 }
 $form=New-Object Windows.Forms.Form
@@ -614,21 +625,26 @@ $recycle.Text='コピー後、検証済みの元データをごみ箱へ移動�
 $recycle.SetBounds(15,430,670,25)
 $recycle.Checked=$false
 $form.Controls.Add($recycle)
+$defaultCheck=New-Object Windows.Forms.CheckBox
+$defaultCheck.Text='このパターンを既定にする（「送る」→ E F G に一括コピー だけで、この設定のまま実行）'
+$defaultCheck.SetBounds(15,456,670,25)
+$defaultCheck.Checked=$false
+$form.Controls.Add($defaultCheck)
 $status=New-Object Windows.Forms.Label
 $status.Text='既存フォルダは統合、同名ファイルは確認します。'
 if($SourceListFile){
     $status.Text='コピー元を '+$sourceItems.Count+' 件読み込みました。内容を確認してコピーしてください。'
     if($mergeResult.Duplicates -gt 0){$status.Text+='（重複 '+$mergeResult.Duplicates+' 件を除外）'}
 }
-$status.SetBounds(15,460,670,30)
+$status.SetBounds(15,484,670,30)
 $form.Controls.Add($status)
 $script:statusLabel=$status
 $progress=New-Object Windows.Forms.ProgressBar
-$progress.SetBounds(15,493,440,18)
+$progress.SetBounds(15,517,440,18)
 $progress.Minimum=0;$progress.Maximum=1;$progress.Value=0
 $form.Controls.Add($progress)
 $script:progressBar=$progress
-$copy=Button 'コピー開始' 475 495 210
+$copy=Button 'コピー開始' 475 519 210
 $copy.Height=36
 $form.Controls.Add($copy)
 $combo.Add_SelectedIndexChanged({
@@ -640,6 +656,41 @@ $combo.Add_SelectedIndexChanged({
         if($script:presetDrives.Contains($name)){$stored=@($script:presetDrives[$name])}
         foreach($cb in $drives){$cb.Checked=($stored.Count -eq 0 -or $stored -contains $cb.Tag)}
         $recycle.Checked=[bool]$script:presetRecycle[$name]
+        $script:syncingDefault=$true
+        $defaultCheck.Checked=($script:defaultPreset -eq $name)
+        $script:syncingDefault=$false
+        Persist
+    }
+})
+# Marks the selected preset as the one the plain "Send To" entry runs. The current
+# path, drives and recycle choice are saved with the preset at the same time.
+$defaultCheck.Add_CheckedChanged({
+    if($script:syncingDefault){return}
+    $name=[string]$combo.SelectedItem
+    if(-not $name){$defaultCheck.Checked=$false;return}
+    if($defaultCheck.Checked){
+        try{
+            $p=Relative $pathbox.Text
+            if(-not $script:presetRecycle[$name]){
+                $message='既定パターンでも、コピー後に検証して元データをごみ箱へ移動しますか？'+[Environment]::NewLine+'「はい」でごみ箱移動も有効にして保存します。'
+                if([Windows.Forms.MessageBox]::Show($message,'既定パターン','YesNo','Question') -eq 'Yes'){$recycle.Checked=$true}
+            }
+            $script:presets[$name]=$p
+            $checked=@($drives|Where-Object {$_.Checked}|ForEach-Object {[string]$_.Tag})
+            if($checked.Count){$script:presetDrives[$name]=$checked}else{$script:presetDrives.Remove($name)}
+            if($recycle.Checked){$script:presetRecycle[$name]=$true}else{$script:presetRecycle.Remove($name)}
+            $script:defaultPreset=$name
+            Persist
+            Update-SendToShortcuts
+            $status.Text='既定パターン: '+$name+'（「送る」→ E F G に一括コピー で自動実行）'
+        }catch{
+            $script:syncingDefault=$true
+            $defaultCheck.Checked=$false
+            $script:syncingDefault=$false
+            Alert $_.Exception.Message
+        }
+    }else{
+        if($script:defaultPreset -eq $name){$script:defaultPreset=''}
         Persist
     }
 })
@@ -740,10 +791,11 @@ $remove.Add_Click({
     $script:presets.Remove($name)
     $script:presetDrives.Remove($name)
     $script:presetRecycle.Remove($name)
+    if($script:defaultPreset -eq $name){$script:defaultPreset=''}
     Persist
     Update-SendToShortcuts
     $combo.Items.Remove($name)
-    if($combo.Items.Count){$combo.SelectedIndex=0}else{$pathbox.Clear()}
+    if($combo.Items.Count){$combo.SelectedIndex=0}else{$pathbox.Clear();$script:syncingDefault=$true;$defaultCheck.Checked=$false;$script:syncingDefault=$false}
 })
 $copy.Add_Click({
     try{
@@ -770,7 +822,7 @@ $copy.Add_Click({
         if([Windows.Forms.MessageBox]::Show($question,'実行確認','YesNo','Question') -ne 'Yes'){return}
         foreach($directory in $missingDirectories){New-Item -ItemType Directory -Path $directory -Force|Out-Null}
         $script:copying=$true
-        foreach($control in @($list,$combo,$save,$remove,$pathbox,$copy,$recycle,$checkButton)+$drives){$control.Enabled=$false}
+        foreach($control in @($list,$combo,$save,$remove,$pathbox,$copy,$recycle,$defaultCheck,$checkButton)+$drives){$control.Enabled=$false}
         $form.Cursor='WaitCursor'
         Start-CopyOperation -Sources $sources -Destinations $destinations
         if($recycle.Checked -and -not $script:cancel){
@@ -807,7 +859,7 @@ $copy.Add_Click({
             Complete-CopyAndClose $form
         }
     }catch{Alert ('コピーエラー: '+$_.Exception.Message+' （途中までコピーされている場合があります）')}
-    finally{$script:copying=$false;foreach($control in @($list,$combo,$save,$remove,$pathbox,$copy,$recycle,$checkButton)+$drives){$control.Enabled=$true};$form.Cursor='Default'}
+    finally{$script:copying=$false;foreach($control in @($list,$combo,$save,$remove,$pathbox,$copy,$recycle,$defaultCheck,$checkButton)+$drives){$control.Enabled=$true};$form.Cursor='Default'}
 })
 $form.Add_KeyDown({
     if($_.Control -and $_.KeyCode -eq 'Enter'){$copy.PerformClick()}
@@ -815,4 +867,7 @@ $form.Add_KeyDown({
     elseif($_.Alt -and $_.KeyCode -eq 'D'){$remove.PerformClick()}
 })
 if($script:lastPreset -and $combo.Items.Contains($script:lastPreset)){$combo.SelectedItem=$script:lastPreset}else{$combo.SelectedIndex=0}
+if(-not $SourceListFile -and $script:defaultPreset -and $script:presets.Contains($script:defaultPreset)){
+    $status.Text='既定パターン: '+$script:defaultPreset+'（「送る」→ E F G に一括コピー で自動実行）'
+}
 [void]$form.ShowDialog()
