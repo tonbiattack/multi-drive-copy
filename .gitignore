@@ -1,3 +1,6 @@
 .worktrees/
 /target/
 /packaging/out/
+
+# Command Code CLI のローカル状態
+/.commandcode/
