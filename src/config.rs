@@ -151,6 +151,23 @@ pub fn settings_path() -> PathBuf {
     app_dir().join("presets.json")
 }
 
+/// Human-friendly form of [`settings_path`] for the settings screen. The
+/// absolute path is long and contains the account name, so show it relative to
+/// `%APPDATA%` when possible.
+pub fn settings_display() -> String {
+    display_path(&settings_path(), std::env::var_os("APPDATA"))
+}
+
+fn display_path(path: &Path, appdata: Option<std::ffi::OsString>) -> String {
+    let Some(appdata) = appdata else {
+        return path.display().to_string();
+    };
+    match path.strip_prefix(Path::new(&appdata)) {
+        Ok(relative) => format!("%APPDATA%\\{}", relative.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
 /// `%APPDATA%\MultiDriveCopy\logs`
 pub fn log_dir() -> PathBuf {
     app_dir().join("logs")
@@ -308,8 +325,21 @@ mod tests {
     }
 
     #[test]
-    fn prune_default_clears_unknown_preset() {
-        let mut settings = Settings::default();
+    fn settings_display_uses_appdata_placeholder() {
+        let path = Path::new(r"C:\Users\someone\AppData\Roaming\MultiDriveCopy\presets.json");
+        let appdata = Some(r"C:\Users\someone\AppData\Roaming".into());
+        assert_eq!(
+            display_path(path, appdata),
+            r"%APPDATA%\MultiDriveCopy\presets.json"
+        );
+        assert_eq!(
+            display_path(Path::new(r"D:\other\presets.json"), None),
+            r"D:\other\presets.json"
+        );
+    }
+
+    #[test]
+    fn prune_default_clears_unknown_preset() {        let mut settings = Settings::default();
         settings.default_preset = "gone".into();
         assert!(settings.prune_default());
         assert!(settings.default_preset.is_empty());

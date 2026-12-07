@@ -587,7 +587,7 @@ impl App {
             ui.add_space(6.0);
             ui.small(format!(
                 "設定ファイル: {}　（バージョン {}）",
-                config::settings_path().display(),
+                config::settings_display(),
                 env!("CARGO_PKG_VERSION")
             ));
             if let Some(preset) = self.selection().cloned() {

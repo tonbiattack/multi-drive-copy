@@ -22,7 +22,7 @@ Partner Center 側の作業をまとめます。
 ```xml
 <Identity Name="<Partner Center の値>"
           Publisher="<Partner Center の発行元>"
-          Version="2.1.0.0"
+          Version="2.1.1.0"
           ProcessorArchitecture="x64" />
 ```
 
@@ -33,7 +33,7 @@ Partner Center 側の作業をまとめます。
 | 項目 | 内容 |
 | --- | --- |
 | 説明 | `docs/store-listing.md` の下書きを使用 |
-| スクリーンショット | 1366×768 以上、1〜10 枚。`docs/store-screenshots/` に配置 |
+| スクリーンショット | 1366×768（16:9）。`docs/store-screenshots/` の `01-settings.png` / `02-confirm.png` / `03-result.png` を使用（1〜10 枚） |
 | アプリのアイコン | `packaging/assets/` のもの（提出時に自動） |
 | カテゴリ | ユーティリティ / ファイル管理 |
 | 年齢レーティング | IARC の質問票に回答（暴力・成人向けコンテンツは無し） |
