@@ -90,6 +90,9 @@ if (Test-Path -LiteralPath $settingsPath) {
     }
 }
 
+$legacyStart = Join-Path $startMenu 'Multi Drive Copy（設定）.lnk'
+if (Test-Path -LiteralPath $legacyStart) { Remove-Item -LiteralPath $legacyStart -Force }
+
 New-AppShortcut -Path (Join-Path $startMenu 'DriveFlow（設定）.lnk') -Arguments '-OpenSettings' `
     -Description 'DriveFlow の設定を開きます'
 
