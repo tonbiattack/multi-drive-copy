@@ -129,3 +129,9 @@ winget-pkgs に登録する方法もあります。MSIX の方が更新が楽で
 
 - Windows 10 バージョン 2004（ビルド 19041）以降 / Windows 11
 - x64
+## 現在のパッケージ状態（2026-12-09）
+
+- 生成物: `packaging/out/DriveFlow_2.5.0_x64.msix`（4,484,650 B）。署名なしで Partner Center にアップロードする。
+- アイコン: `packaging/make-assets.ps1` で生成する新しいフォルダ＋矢印ロゴを `packaging/Assets` に同梱済み（44/150/310/ワイド/ストア/スプラッシュ）。アプリ本体の exe アイコンとプロパティも `build.rs`（winres）で埋め込み済み。
+- 提出前チェック: スクリーンショット 4 枚（`assets/screenshots/store-*.png`）、`privacy.html` を Gist に公開して URL を設定、Partner Center の会社アカウント登録と商標確認。
+- 動作確認済み: MSIX を開発モードで登録して起動、`DriveFlow` エイリアスからの SendTo、アンインストール後の再インストール。ハッシュはリリース本文に記載する。

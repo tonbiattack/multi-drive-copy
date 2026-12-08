@@ -4,3 +4,4 @@
 
 # Command Code CLI のローカル状態
 /.commandcode/
+dist/
