@@ -41,6 +41,9 @@ pub struct FileResult {
     pub source_hash: String,
     pub destinations: Vec<PathBuf>,
     pub destination_hashes: Vec<String>,
+    /// (size, mtime seconds) of each destination right after hashing, used to
+    /// notice files that changed before the recycle move without re-hashing.
+    pub destination_stamps: Vec<(u64, i64)>,
     pub actions: Vec<String>,
     pub status: Status,
     pub reason: String,
@@ -120,6 +123,7 @@ fn verify_one(source: &Path, destinations: &[PathBuf]) -> FileResult {
             .map(|p| crate::pathutil::display(p))
             .collect(),
         destination_hashes: vec![String::new(); destinations.len()],
+        destination_stamps: vec![(0, 0); destinations.len()],
         actions: Vec::new(),
         status: Status::Verified,
         reason: String::new(),
@@ -148,53 +152,32 @@ fn verify_one(source: &Path, destinations: &[PathBuf]) -> FileResult {
         }
     };
 
+    // コピー先はそれぞれ別のドライブにあるので、同時に読む方が速い。
+    let results: Vec<std::result::Result<(String, u64, i64), (Status, String)>> = destinations
+        .par_iter()
+        .map(|dest| hash_destination(dest, result.size))
+        .collect();
     let mut failure: Option<(Status, String)> = None;
-    for (index, dest) in destinations.iter().enumerate() {
-        let dest_meta = match std::fs::metadata(long(dest)) {
-            Ok(meta) => meta,
-            Err(_) => {
-                failure = Some((
-                    Status::Mismatch,
-                    format!("コピー先が見つかりません: {}", dest.display()),
-                ));
-                continue;
-            }
-        };
-        if !dest_meta.is_file() {
-            failure = Some((
-                Status::Mismatch,
-                format!("コピー先がファイルではありません: {}", dest.display()),
-            ));
-            continue;
-        }
-        if dest_meta.len() != result.size {
-            failure = Some((
-                Status::Mismatch,
-                format!("サイズ不一致 (元/先): {}/{}", result.size, dest_meta.len()),
-            ));
-            continue;
-        }
-        match sha256_file(dest) {
-            Ok(hash) => {
-                result.destination_hashes[index] = hash.sha256.clone();
-                if hash.sha256 != result.source_hash {
+    for (index, outcome) in results.into_iter().enumerate() {
+        match outcome {
+            Ok((hash, len, mtime)) => {
+                result.destination_hashes[index] = hash.clone();
+                result.destination_stamps[index] = (len, mtime);
+                if hash != result.source_hash {
                     failure = Some((
                         Status::Mismatch,
                         format!(
                             "SHA256 不一致: {} の内容が元データと異なります",
-                            dest.display()
+                            destinations[index].display()
                         ),
                     ));
                 } else {
-                    result.actions.push(format!("検証済み: {}", dest.display()));
+                    result
+                        .actions
+                        .push(format!("検証済み: {}", destinations[index].display()));
                 }
             }
-            Err(error) => {
-                failure = Some((
-                    Status::Protected,
-                    format!("コピー先を読み取れません: {} ({error})", dest.display()),
-                ));
-            }
+            Err((status, reason)) => failure = Some((status, reason)),
         }
     }
 
@@ -212,6 +195,47 @@ fn verify_one(source: &Path, destinations: &[PathBuf]) -> FileResult {
     result
 }
 
+/// Reads a destination file and returns its SHA-256, or the reason it cannot
+/// be verified. Runs on the caller's thread; verification calls it in parallel.
+fn mtime_secs(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+fn hash_destination(
+    dest: &Path,
+    expected_size: u64,
+) -> std::result::Result<(String, u64, i64), (Status, String)> {
+    let meta = std::fs::metadata(long(dest)).map_err(|_| {
+        (
+            Status::Mismatch,
+            format!("コピー先が見つかりません: {}", dest.display()),
+        )
+    })?;
+    if !meta.is_file() {
+        return Err((
+            Status::Mismatch,
+            format!("コピー先がファイルではありません: {}", dest.display()),
+        ));
+    }
+    if meta.len() != expected_size {
+        return Err((
+            Status::Mismatch,
+            format!("サイズ不一致 (元/先): {}/{}", expected_size, meta.len()),
+        ));
+    }
+    let mtime = mtime_secs(&meta);
+    sha256_file(dest)
+        .map(|hash| (hash.sha256, meta.len(), mtime))
+        .map_err(|error| {
+            (
+                Status::Protected,
+                format!("コピー先を読み取れません: {} ({error})", dest.display()),
+            )
+        })
+}
 fn verify_folder(source: &Path, files: &[FileResult]) -> FolderResult {
     let mut children: Vec<&FileResult> = files
         .iter()
@@ -390,16 +414,25 @@ pub fn move_verified_to_recycle_bin(report: &mut VerificationReport) {
         if result.status != Status::Verified {
             continue;
         }
+        // Size + modification time were recorded right after hashing, so this
+        // stays cheap (the old code re-read every destination file).
         let unchanged = !result.destinations.is_empty()
             && result
                 .destinations
                 .iter()
                 .zip(result.destination_hashes.iter())
-                .all(|(dest, expected)| {
-                    !expected.is_empty()
-                        && sha256_file(dest)
-                            .map(|hash| hash.sha256 == *expected)
-                            .unwrap_or(false)
+                .zip(result.destination_stamps.iter())
+                .all(|((dest, expected), (len, mtime))| {
+                    if expected.is_empty() {
+                        return false;
+                    }
+                    std::fs::metadata(long(dest))
+                        .map(|meta| {
+                            meta.is_file()
+                                && meta.len() == *len
+                                && mtime_secs(&meta) == *mtime
+                        })
+                        .unwrap_or(false)
                 });
         if !unchanged {
             result.status = Status::Changed;

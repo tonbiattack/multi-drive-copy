@@ -356,6 +356,10 @@ pub fn execute(plan: &Plan, policy: ConflictPolicy, progress: &CopyProgress) -> 
         groups.entry(job.dest_root.as_path()).or_default().push(job);
     }
 
+    // One worker per destination: files of the same drive stay in order, so
+    // the head does not jump between folders. Measured on USB hard disks,
+    // adding workers or serialising drives made small-file copies slower
+    // (SMR drives degrade as their write buffer fills), so keep it simple.
     let per_group: Vec<Vec<CopyResult>> = groups
         .into_par_iter()
         .map(|(_, jobs)| {
@@ -381,7 +385,6 @@ pub fn execute(plan: &Plan, policy: ConflictPolicy, progress: &CopyProgress) -> 
             results
         })
         .collect();
-
     for result in per_group.into_iter().flatten() {
         match result {
             Ok((source, dest, _size, skipped)) => {

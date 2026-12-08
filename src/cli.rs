@@ -110,6 +110,8 @@ pub fn run_headless(
     preset: &Preset,
     sources: Vec<PathBuf>,
 ) -> Result<verify::VerificationReport> {
+    let profile = std::env::var_os("DRIVEFLOW_PROFILE").is_some();
+    let started = std::time::Instant::now();
     let (available, missing) = engine::split_available_drives(&preset.drive_letters());
     if available.is_empty() {
         bail!(
@@ -135,8 +137,15 @@ pub fn run_headless(
             plan.conflicts.len()
         );
     }
+    if profile {
+        eprintln!("[profile] plan {:?}", started.elapsed());
+    }
     let progress = Arc::new(engine::CopyProgress::default());
+    let copy_started = std::time::Instant::now();
     let outcome = engine::execute(&plan, policy, &progress);
+    if profile {
+        eprintln!("[profile] copy {:?}", copy_started.elapsed());
+    }
     if outcome.cancelled {
         bail!("コピーを中止しました");
     }
@@ -155,7 +164,11 @@ pub fn run_headless(
     if !recycle {
         return Ok(verify::VerificationReport::default());
     }
+    let verify_started = std::time::Instant::now();
     let mut report = verify::verify(&sources, &outcome.written);
+    if profile {
+        eprintln!("[profile] verify {:?}", verify_started.elapsed());
+    }
     report.log_path = verify::write_log(&report).ok();
     if !report.all_verified() {
         bail!(
@@ -164,7 +177,11 @@ pub fn run_headless(
             report.count(verify::Status::Protected)
         );
     }
+    let recycle_started = std::time::Instant::now();
     verify::move_verified_to_recycle_bin(&mut report);
+    if profile {
+        eprintln!("[profile] recycle {:?}", recycle_started.elapsed());
+    }
     report.log_path = verify::write_log(&report).ok();
     if report.count(verify::Status::MoveFailed) > 0 {
         bail!("一部のコピー元をごみ箱へ移動できませんでした");

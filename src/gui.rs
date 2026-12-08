@@ -63,13 +63,17 @@ pub struct App {
 }
 
 pub fn run(startup: StartupMode, sources: Vec<PathBuf>, recycle_flag: bool) -> eframe::Result<()> {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1080.0, 720.0])
+        .with_min_inner_size([840.0, 560.0])
+        .with_title("DriveFlow")
+        // Explorer の「送る」は 32,767 文字の上限がある。ドロップはその制限を受けない。
+        .with_drag_and_drop(true);
+    if let Some(icon) = app_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1080.0, 720.0])
-            .with_min_inner_size([840.0, 560.0])
-            .with_title("DriveFlow")
-            // Explorer の「送る」は 32,767 文字の上限がある。ドロップはその制限を受けない。
-            .with_drag_and_drop(true),
+        viewport,
         ..Default::default()
     };
     let dark = config::Settings::load_default()
@@ -103,6 +107,11 @@ fn system_dark() -> bool {
         Err(_) => false,
     }
 }
+/// Window and taskbar icon, decoded from the bundled PNG.
+fn app_icon() -> Option<egui::IconData> {
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-64.png")).ok()
+}
+
 fn install_fonts(ctx: &egui::Context) {
     let candidates = [
         r"C:\Windows\Fonts\YuGothM.ttc",
