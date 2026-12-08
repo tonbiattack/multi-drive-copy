@@ -13,4 +13,5 @@ pub mod hash;
 pub mod pathutil;
 pub mod recycle;
 pub mod shortcuts;
+pub mod theme;
 pub mod verify;

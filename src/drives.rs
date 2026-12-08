@@ -4,7 +4,8 @@
 //! the settings window: the UI reads the drives Windows reports right now and
 //! lets the user tick any of them (A: through Z:).
 
-use windows::Win32::Storage::FileSystem::GetLogicalDrives;
+use windows::core::HSTRING;
+use windows::Win32::Storage::FileSystem::{GetLogicalDrives, GetVolumeInformationW};
 
 /// Drive letters currently present on this machine, ordered A..Z.
 pub fn available() -> Vec<char> {
@@ -26,6 +27,37 @@ pub fn exists(letter: char) -> bool {
 /// `"E:"` style label for one letter.
 pub fn label(letter: char) -> String {
     format!("{}:", letter.to_ascii_uppercase())
+}
+
+/// Volume label of a present drive, trimmed. `None` when Windows has none.
+pub fn volume_label(letter: char) -> Option<String> {
+    let root = HSTRING::from(format!("{}:\\", letter.to_ascii_uppercase()));
+    let mut buffer = [0u16; 32];
+    let mut serial = 0u32;
+    let mut max_len = 0u32;
+    let mut flags = 0u32;
+    let mut fs = [0u16; 8];
+    let ok = unsafe {
+        GetVolumeInformationW(
+            &root,
+            Some(&mut buffer),
+            Some(&mut serial),
+            Some(&mut max_len),
+            Some(&mut flags),
+            Some(&mut fs),
+        )
+    };
+    if ok.is_err() {
+        return None;
+    }
+    let len = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
+    let name = String::from_utf16_lossy(&buffer[..len]);
+    let name = name.trim().to_string();
+    if name.is_empty() || name.eq_ignore_ascii_case(&label(letter)) {
+        None
+    } else {
+        Some(name)
+    }
 }
 
 /// `"E: F: G:"` style label for a selection.
