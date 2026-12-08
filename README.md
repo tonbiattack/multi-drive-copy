@@ -7,6 +7,17 @@
 
 Rust 製の単一 exe です（GUI 版 `mdcw.exe` とコンソール版 `mdc.exe`）。
 
+## 画面
+
+| 設定画面 | 実行確認 |
+| --- | --- |
+| <img src="docs/store-screenshots/01-settings.png" alt="設定画面" width="480"> | <img src="docs/store-screenshots/02-confirm.png" alt="実行確認" width="480"> |
+
+<img src="docs/store-screenshots/03-result.png" alt="コピー結果" width="720">
+
+プリセットごとに保存先の相対パスとコピー先ドライブを決めておき、「送る」から 1 回で実行します。
+競合や ZIP の重複があるときだけ確認画面が出ます。
+
 ## 主な機能
 
 | 機能 | 説明 |
@@ -24,7 +35,8 @@ Rust 製の単一 exe です（GUI 版 `mdcw.exe` とコンソール版 `mdc.exe
 ## 動作環境
 
 - Windows 10 バージョン 2004（ビルド 19041）以降 / Windows 11、x64
-- ポータブル版は PowerShell 5.1（ビルドに Rust ツールチェーンが必要）
+- ポータブル版は追加ランタイム不要（Rust の単一 exe）
+- ビルドには Rust ツールチェーン（MSVC）と PowerShell 7（MSIX の作成時のみ）
 - MSIX 版は Windows の「送る」へ書き込むためフルトラストで動作します
 
 ## インストール
@@ -160,6 +172,7 @@ PowerShell の `-WindowStyle`・`-ExecutionPolicy`・`-File`・`-NoProfile`・`-
 ## 1.x からの移行
 
 設定ファイルの場所と `presets.json` の形式は 1.x と同じです。そのまま引き継げます。
+1.x の `MultiDriveCopy.ps1` / `MultiDriveCopy.Core.ps1` は同梱していません（このリポジトリからは削除済み）。
 「送る」の項目は 1.x の `E F G に一括コピー` から `ドライブに一括コピー` に変わります。
 初回起動時（またはインストール時）に作り直されます。
 
