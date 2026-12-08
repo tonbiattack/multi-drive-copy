@@ -803,7 +803,7 @@ impl App {
             .frame(
                 egui::Frame::none()
                     .fill(theme::bg())
-                    .inner_margin(egui::Margin::same(20.0)),
+                    .inner_margin(egui::Margin::same(14.0)),
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
@@ -992,62 +992,67 @@ impl App {
         let files_total = self.progress.files_total.load(Ordering::Relaxed);
         let bytes_done = self.progress.bytes_done.load(Ordering::Relaxed);
         let bytes_total = self.progress.bytes_total.load(Ordering::Relaxed);
-        egui::CentralPanel::default()
+        egui::Window::new("DriveFlow")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .frame(
-                egui::Frame::none()
-                    .fill(theme::bg())
-                    .inner_margin(egui::Margin::same(20.0)),
+                egui::Frame::window(&ctx.style())
+                    .fill(theme::surface())
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
+                    .rounding(egui::Rounding::same(theme::RADIUS_LG))
+                    .inner_margin(egui::Margin::same(28.0)),
             )
             .show(ctx, |ui| {
-                theme::card(ui, |ui| {
-                    ui.set_min_height(300.0);
-                    let height = ui.available_height();
-                    ui.add_space(((height - 240.0) * 0.38).max(6.0));
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(16.0);
-                        ui.label(
-                            egui::RichText::new("コピーしています")
-                                .font(theme::body(13.0))
-                                .color(theme::muted_fg()),
-                        );
-                        ui.add_space(2.0);
-                        ui.label(
-                            egui::RichText::new(format!("{percent:.0} %"))
-                                .font(theme::body(40.0))
-                                .color(theme::text())
-                                .strong(),
-                        );
-                        ui.add_space(8.0);
-                        ui.add(
-                            egui::ProgressBar::new(percent / 100.0)
-                                .desired_width(420.0)
-                                .fill(theme::accent()),
-                        );
-                        ui.add_space(10.0);
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{} / {} 件 ・ {} / {}",
-                                files_done,
-                                files_total,
-                                human_size(bytes_done),
-                                human_size(bytes_total)
-                            ))
-                            .font(theme::body(12.0))
+                ui.set_width(440.0);
+                ui.vertical_centered(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("コピーしています")
+                            .font(theme::body(13.0))
                             .color(theme::muted_fg()),
-                        );
-                        ui.add_space(18.0);
-                        let shown = current.to_string();
-                        let shown = shown.replace(r"\\?\", "");
-                        theme::mono_label(ui, shorten(&shown, 72));
-                        ui.add_space(18.0);
-                        if theme::ghost(ui, "キャンセル").clicked() {
-                            self.progress.cancel.store(true, Ordering::Relaxed);
-                        }
-                    });
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        egui::RichText::new(format!("{percent:.0} %"))
+                            .font(theme::body(40.0))
+                            .color(theme::text())
+                            .strong(),
+                    );
+                    ui.add_space(10.0);
+                    ui.style_mut().spacing.interact_size.y = 10.0;
+                    ui.style_mut().visuals.extreme_bg_color = theme::border();
+                    ui.add(
+                        egui::ProgressBar::new(percent / 100.0)
+                            .desired_width(380.0)
+                            .fill(theme::accent())
+                            .rounding(egui::Rounding::same(999.0)),
+                    );
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} / {} 件 ・ {} / {}",
+                            files_done,
+                            files_total,
+                            human_size(bytes_done),
+                            human_size(bytes_total)
+                        ))
+                        .font(theme::body(12.0))
+                        .color(theme::muted_fg()),
+                    );
+                    ui.add_space(16.0);
+                    let shown = current.to_string();
+                    let shown = shown.replace(r"\\?\", "");
+                    theme::mono_label(ui, shorten(&shown, 64));
+                    ui.add_space(18.0);
+                    if theme::ghost(ui, "キャンセル").clicked() {
+                        self.progress.cancel.store(true, Ordering::Relaxed);
+                    }
+                    ui.add_space(2.0);
                 });
             });
     }
-
     fn draw_result(&mut self, ctx: &egui::Context) {
         let report = self.report.clone();
         egui::CentralPanel::default()
@@ -1069,17 +1074,22 @@ impl App {
                         });
                     });
                     ui.add_space(12.0);
-                    if report.is_some() {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "コピー {} 件 ・ スキップ {} 件 ・ 失敗 {} 件",
-                                self.copied, self.skipped, self.failed
-                            ))
-                            .font(theme::body(11.5))
-                            .color(theme::muted_fg()),
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "コピー {} 件 ・ スキップ {} 件 ・ 失敗 {} 件",
+                            self.copied, self.skipped, self.failed
+                        ))
+                        .font(theme::body(11.5))
+                        .color(theme::muted_fg()),
+                    );
+                    if report.is_none() {
+                        ui.add_space(6.0);
+                        theme::muted(
+                            ui,
+                            "検証レポートは「コピー後、検証してからコピー元をごみ箱へ移動」を有効にしたときに表示されます。",
                         );
-                        ui.add_space(10.0);
                     }
+                    ui.add_space(10.0);
                     if let Some(report) = &report {
                         let issues = report.count(verify::Status::Mismatch)
                             + report.count(verify::Status::Protected)
@@ -1173,9 +1183,9 @@ impl App {
                                         ui.label(
                                             egui::RichText::new(shorten(
                                                 &format!("    {detail}"),
-                                                96,
+                                                150,
                                             ))
-                                            .font(theme::body(10.5))
+                                            .font(theme::body(10.0))
                                             .color(theme::muted_fg()),
                                         );
                                     }
@@ -1464,3 +1474,7 @@ pub fn sync_send_to(settings: &Settings) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+
+
+
