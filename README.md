@@ -13,7 +13,7 @@ Rust 製の単一 exe です（GUI 版 `mdcw.exe` とコンソール版 `mdc.exe
 | --- | --- |
 | <img src="docs/store-screenshots/01-settings.png" alt="設定画面" width="480"> | <img src="docs/store-screenshots/02-confirm.png" alt="実行確認" width="480"> |
 
-<img src="docs/store-screenshots/03-result.png" alt="コピー結果" width="720">
+<img src="docs/store-screenshots/03-result.png" alt="コピー結果" width="720"> <img src="docs/store-screenshots/04-progress.png" alt="コピー中" width="720">
 
 プリセットごとに保存先の相対パスとコピー先ドライブを決めておき、「送る」から 1 回で実行します。
 競合や ZIP の重複があるときだけ確認画面が出ます。
@@ -243,4 +243,5 @@ Microsoft Store への提出準備は [`docs/store-publishing.md`](docs/store-pu
 MIT。詳細は [LICENSE](LICENSE) を参照してください。
 
 プライバシーポリシー: <https://tonbiattack.github.io/multi-drive-copy/privacy.html>
+
 
