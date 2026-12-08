@@ -65,7 +65,9 @@ pub fn run(startup: StartupMode, sources: Vec<PathBuf>, recycle_flag: bool) -> e
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([860.0, 660.0])
             .with_min_inner_size([640.0, 480.0])
-            .with_title("DriveFlow"),
+            .with_title("DriveFlow")
+        // Explorer の「送る」は 32,767 文字の上限がある。ドロップはその制限を受けない。
+        .with_drag_and_drop(true),
         ..Default::default()
     };
     eframe::run_native(
@@ -246,6 +248,76 @@ impl App {
             self.report = result.report;
             self.view = View::Result;
         }
+    }
+
+    /// Accept files and folders dropped on the window.
+    ///
+    /// Explorer's "Send To" passes every path on one command line and stops at
+    /// the 32,767 character Windows limit; a drop has no such limit, so it is
+    /// the fallback for batches that are too large to send.
+    fn handle_file_drop(&mut self, ctx: &egui::Context) {
+        let busy = self.view == View::Progress || self.worker.is_some();
+        let hovered = ctx.input(|input| !input.raw.hovered_files.is_empty());
+        if hovered && !busy {
+            ctx.set_cursor_icon(egui::CursorIcon::Copy);
+            egui::Area::new(egui::Id::new("drop_hint"))
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .order(egui::Order::Tooltip)
+                .show(ctx, |ui| {
+                    egui::Frame::none()
+                        .fill(egui::Color32::from_rgb(255, 255, 255))
+                        .stroke(egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(30, 120, 220)))
+                        .inner_margin(egui::Margin::symmetric(24.0, 16.0))
+                        .show(ui, |ui| {
+                            ui.heading("ここにドロップしてコピー");
+                            ui.label("「送る」の文字数制限はありません。");
+                        });
+                });
+        }
+        if busy {
+            return;
+        }
+        let dropped: Vec<PathBuf> = ctx.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .filter_map(|file| file.path.clone())
+                .collect()
+        });
+        if dropped.is_empty() {
+            return;
+        }
+        self.begin_drop(dropped);
+    }
+
+    fn begin_drop(&mut self, paths: Vec<PathBuf>) {
+        let mut seen = std::collections::HashSet::new();
+        let sources: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|path| seen.insert(path.clone()))
+            .collect();
+        let preset = self
+            .selection()
+            .cloned()
+            .or_else(|| self.settings.preset(&self.settings.default_preset).cloned())
+            .or_else(|| self.settings.presets.first().cloned());
+        let Some(preset) = preset else {
+            self.sources = sources;
+            self.error = Some(
+                "プリセットがありません。先に設定画面でコピー先を作成してください。".to_string(),
+            );
+            self.view = View::Settings;
+            return;
+        };
+        self.sources = sources;
+        self.pending = None;
+        self.confirm_open = false;
+        self.report = None;
+        self.error = None;
+        self.started = false;
+        self.finished = false;
+        self.begin_run(&preset);
     }
 
     fn selection(&self) -> Option<&Preset> {
@@ -476,6 +548,8 @@ impl App {
                     ui.label("3. 「既定にする」を有効にして保存");
                     ui.add_space(4.0);
                     ui.label("4. 「送る」から 1 回で実行");
+                    ui.add_space(4.0);
+                    ui.label("5. 大量のファイルはこの画面にドロップ");
                     ui.add_space(10.0);
                     ui.separator();
                     ui.add_space(4.0);
@@ -483,6 +557,7 @@ impl App {
                     ui.small("・検証成功分だけごみ箱へ");
                     ui.small("・260 文字超の長いパスに対応");
                     ui.small("・未接続は接続済みだけに");
+                    ui.small("・ドロップは文字数上限なし");
                     ui.add_space(10.0);
                     ui.separator();
                     ui.add_space(4.0);
@@ -744,6 +819,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_worker();
+        self.handle_file_drop(ctx);
         match self.view {
             View::Settings => {
                 self.draw_settings(ctx);
@@ -905,3 +981,5 @@ pub fn sync_send_to(settings: &Settings) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+
