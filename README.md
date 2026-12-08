@@ -32,6 +32,7 @@ Rust 製の単一 exe です（GUI 版 `mdcw.exe` とコンソール版 `mdc.exe
 | 検証ログ | 不一致・保護・移動の結果を `%APPDATA%\MultiDriveCopy\logs` に記録 |
 | コマンドライン | `mdc.exe` でパターン実行、`--console` で確認なし実行 |
 | 「送る」の自動同期 | 設定を保存すると「送る」項目を作り直します（MSIX 版でも起動時に同期） |
+| ライト／ダーク表示 | Windows のテーマに合わせて起動。設定画面フッターで切り替えでき、選んだ表示は保存されます |
 
 ## 動作環境
 
@@ -243,5 +244,6 @@ Microsoft Store への提出準備は [`docs/store-publishing.md`](docs/store-pu
 MIT。詳細は [LICENSE](LICENSE) を参照してください。
 
 プライバシーポリシー: <https://tonbiattack.github.io/multi-drive-copy/privacy.html>
+
 
 

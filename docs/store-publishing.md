@@ -88,3 +88,4 @@ Store が署名・ホスティング・更新を担当するため、提出す�
 
 Store を使わない場合は、GitHub Releases の `.msix` またはポータブル zip を
 winget-pkgs に登録する方法もあります。MSIX の方が更新が楽です。
+
