@@ -40,7 +40,7 @@ pub fn entry(console: bool) -> Result<()> {
         }
     }
 
-    crate::gui::run(startup, cli.sources, cli.recycle)
+    crate::gui::run(startup, cli.sources, cli.recycle, cli.extract_zip)
         .map_err(|error| anyhow::anyhow!("GUI を起動できません: {error}"))
 }
 

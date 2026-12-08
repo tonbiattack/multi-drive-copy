@@ -1,6 +1,6 @@
 //! Verification of copied data and the optional move to the recycle bin.
 
-use crate::engine::Plan;
+use crate::engine::{ExtractedZip, Plan};
 use crate::hash::sha256_file;
 use crate::pathutil::long;
 use anyhow::{Context, Result};
@@ -44,6 +44,8 @@ pub struct FileResult {
     pub actions: Vec<String>,
     pub status: Status,
     pub reason: String,
+    /// ZIP archive this file came from, when extraction was enabled.
+    pub origin: Option<PathBuf>,
 }
 
 /// One selected folder.
@@ -123,6 +125,7 @@ fn verify_one(source: &Path, destinations: &[PathBuf]) -> FileResult {
         actions: Vec::new(),
         status: Status::Verified,
         reason: String::new(),
+        origin: None,
     };
 
     let source_meta = match std::fs::metadata(long(source)) {
@@ -251,9 +254,55 @@ fn verify_folder(source: &Path, files: &[FileResult]) -> FolderResult {
     }
 }
 
-/// Verify every file that was written. `sources` are the selected entries
-/// (used for folder results), `written` maps source to destination.
+/// Roll up the files that came out of one expanded ZIP archive.
+fn verify_zip_folder(zip: &Path, files: &[FileResult]) -> FolderResult {
+    let children: Vec<&FileResult> = files
+        .iter()
+        .filter(|file| file.origin.as_deref() == Some(zip))
+        .collect();
+    if children.is_empty() {
+        return FolderResult {
+            source: zip.to_path_buf(),
+            status: Status::Verified,
+            reason: "ZIP 内にコピー対象がありません".to_string(),
+        };
+    }
+    let verified = children
+        .iter()
+        .filter(|file| file.status == Status::Verified)
+        .count();
+    let status = if verified == children.len() {
+        Status::Verified
+    } else if children.iter().any(|file| file.status == Status::Protected) {
+        Status::Protected
+    } else {
+        Status::Mismatch
+    };
+    FolderResult {
+        source: zip.to_path_buf(),
+        status,
+        reason: if status == Status::Verified {
+            format!("ZIP 内のファイル {} 件を検証しました", children.len())
+        } else {
+            format!(
+                "ZIP 内のファイルが一致しません ({verified}/{})",
+                children.len()
+            )
+        },
+    }
+}
+
+/// Verify every file that was written, without ZIP extraction.
 pub fn verify(sources: &[PathBuf], written: &[(PathBuf, PathBuf)]) -> VerificationReport {
+    verify_with_extracted(sources, written, &[])
+}
+
+/// Like [`verify`], tagging files that came out of expanded ZIP archives.
+pub fn verify_with_extracted(
+    sources: &[PathBuf],
+    written: &[(PathBuf, PathBuf)],
+    extracted: &[ExtractedZip],
+) -> VerificationReport {
     let mut grouped: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
     for (source, dest) in written {
         grouped
@@ -267,11 +316,21 @@ pub fn verify(sources: &[PathBuf], written: &[(PathBuf, PathBuf)]) -> Verificati
         .par_iter()
         .map(|(source, destinations)| verify_one(source, destinations))
         .collect();
+    for file in &mut files {
+        file.origin = origin_for(&file.source, extracted);
+    }
     files.sort_by(|a, b| a.source.cmp(&b.source));
     let folders = sources
         .iter()
-        .filter(|source| source.is_dir())
-        .map(|source| verify_folder(source, &files))
+        .filter_map(|source| {
+            if extracted.iter().any(|entry| entry.zip == *source) {
+                Some(verify_zip_folder(source, &files))
+            } else if source.is_dir() {
+                Some(verify_folder(source, &files))
+            } else {
+                None
+            }
+        })
         .collect();
     let verified_total = files
         .iter()
@@ -283,6 +342,13 @@ pub fn verify(sources: &[PathBuf], written: &[(PathBuf, PathBuf)]) -> Verificati
         log_path: None,
         verified_total,
     }
+}
+
+fn origin_for(source: &Path, extracted: &[ExtractedZip]) -> Option<PathBuf> {
+    extracted
+        .iter()
+        .find(|entry| source.starts_with(crate::pathutil::display(&entry.staged_root)))
+        .map(|entry| entry.zip.clone())
 }
 
 fn format_timestamp() -> String {
@@ -340,6 +406,9 @@ pub fn render_log(report: &VerificationReport) -> String {
         if !file.reason.is_empty() {
             let _ = writeln!(out, "  理由: {}", file.reason);
         }
+        if let Some(origin) = &file.origin {
+            let _ = writeln!(out, "  展開元: {}", origin.display());
+        }
         for dest in &file.destinations {
             let _ = writeln!(out, "  コピー先: {}", dest.display());
         }
@@ -385,43 +454,110 @@ pub fn write_log(report: &VerificationReport) -> Result<PathBuf> {
 
 /// Re-check a result right before moving it and then send it to the recycle
 /// bin. Destinations that changed since verification are reported as Changed.
+/// Files that came out of expanded ZIP archives are skipped here; the archive
+/// itself is moved by [`move_verified_with_extracted`].
 pub fn move_verified_to_recycle_bin(report: &mut VerificationReport) {
-    for result in report.files.iter_mut() {
-        if result.status != Status::Verified {
+    move_verified_with_extracted(report, &[]);
+}
+
+fn destinations_unchanged(result: &FileResult) -> bool {
+    !result.destinations.is_empty()
+        && result
+            .destinations
+            .iter()
+            .zip(result.destination_hashes.iter())
+            .all(|(dest, expected)| {
+                !expected.is_empty()
+                    && sha256_file(dest)
+                        .map(|hash| hash.sha256 == *expected)
+                        .unwrap_or(false)
+            })
+}
+
+fn mark_changed(result: &mut FileResult) {
+    result.status = Status::Changed;
+    result.reason = "検証後にコピー先が変更されたため、移動しませんでした".to_string();
+    result.actions.push("変更: 再検証で不一致".to_string());
+}
+
+fn move_one(result: &mut FileResult) {
+    match crate::recycle::move_to_recycle_bin(&result.source) {
+        Ok(()) => {
+            result.status = Status::Moved;
+            result
+                .actions
+                .push(format!("ごみ箱へ移動: {}", result.source.display()));
+        }
+        Err(error) => {
+            result.status = Status::MoveFailed;
+            result.reason = format!("ごみ箱へ移動できません: {error}");
+            result
+                .actions
+                .push(format!("移動失敗: {} ({error})", result.source.display()));
+        }
+    }
+}
+
+/// Move verified sources to the recycle bin, handling expanded ZIP archives:
+/// the archive is moved once after every file it contained verified, and its
+/// files are reported as moved instead of being trashed one by one.
+pub fn move_verified_with_extracted(report: &mut VerificationReport, extracted: &[ExtractedZip]) {
+    for staged in extracted {
+        let indices: Vec<usize> = report
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| file.origin.as_ref() == Some(&staged.zip))
+            .map(|(index, _)| index)
+            .collect();
+        if indices.is_empty() {
             continue;
         }
-        let unchanged = !result.destinations.is_empty()
-            && result
-                .destinations
-                .iter()
-                .zip(result.destination_hashes.iter())
-                .all(|(dest, expected)| {
-                    !expected.is_empty()
-                        && sha256_file(dest)
-                            .map(|hash| hash.sha256 == *expected)
-                            .unwrap_or(false)
-                });
-        if !unchanged {
-            result.status = Status::Changed;
-            result.reason = "検証後にコピー先が変更されたため、移動しませんでした".to_string();
-            result.actions.push("変更: 再検証で不一致".to_string());
+        if !indices
+            .iter()
+            .all(|index| report.files[*index].status == Status::Verified)
+        {
             continue;
         }
-        match crate::recycle::move_to_recycle_bin(&result.source) {
+        if !indices
+            .iter()
+            .all(|index| destinations_unchanged(&report.files[*index]))
+        {
+            for index in indices {
+                mark_changed(&mut report.files[index]);
+            }
+            continue;
+        }
+        match crate::recycle::move_to_recycle_bin(&staged.zip) {
             Ok(()) => {
-                result.status = Status::Moved;
-                result
-                    .actions
-                    .push(format!("ごみ箱へ移動: {}", result.source.display()));
+                for index in indices {
+                    let file = &mut report.files[index];
+                    file.status = Status::Moved;
+                    file.actions
+                        .push(format!("ZIP をごみ箱へ移動: {}", staged.zip.display()));
+                }
             }
             Err(error) => {
-                result.status = Status::MoveFailed;
-                result.reason = format!("ごみ箱へ移動できません: {error}");
-                result
-                    .actions
-                    .push(format!("移動失敗: {} ({error})", result.source.display()));
+                for index in indices {
+                    let file = &mut report.files[index];
+                    file.status = Status::MoveFailed;
+                    file.reason = format!("ZIP をごみ箱へ移動できません: {error}");
+                    file.actions
+                        .push(format!("移動失敗: {} ({error})", staged.zip.display()));
+                }
             }
         }
+    }
+
+    for result in report.files.iter_mut() {
+        if result.origin.is_some() || result.status != Status::Verified {
+            continue;
+        }
+        if !destinations_unchanged(result) {
+            mark_changed(result);
+            continue;
+        }
+        move_one(result);
     }
 }
 /// Keep `Plan` referenced so the module compiles before the GUI links it.

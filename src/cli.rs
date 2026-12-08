@@ -13,6 +13,7 @@ pub struct Cli {
     pub preset: Option<String>,
     pub open_settings: bool,
     pub recycle: bool,
+    pub extract_zip: bool,
     pub conflict: Option<ConflictPolicy>,
     pub sources: Vec<PathBuf>,
     pub help: bool,
@@ -35,6 +36,7 @@ pub fn parse(args: &[String]) -> Result<Cli> {
             }
             "-opensettings" | "--open-settings" | "--settings" => cli.open_settings = true,
             "-recycle" | "--recycle" => cli.recycle = true,
+            "-extractzip" | "-extract-zip" | "--extract-zip" => cli.extract_zip = true,
             "-console" | "--console" => cli.console = true,
             "-conflict" | "--conflict" => {
                 index += 1;
@@ -68,7 +70,7 @@ pub fn parse(args: &[String]) -> Result<Cli> {
 }
 
 pub fn usage() -> &'static str {
-    "使い方:\n  mdc [-Preset <name>] [-Recycle] [-Conflict skip|overwrite|rename] <コピー元...>\n  mdc -OpenSettings\n\n引数なしで起動すると設定画面を開きます。"
+    "使い方:\n  mdc [-Preset <name>] [-Recycle] [-ExtractZip] [-Conflict skip|overwrite|rename] <コピー元...>\n  mdc -OpenSettings\n\n引数なしで起動すると設定画面を開きます。"
 }
 
 pub fn resolve_sources(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
@@ -124,7 +126,23 @@ pub fn run_headless(
         );
     }
     let roots = engine::destination_roots(&available, &preset.path)?;
-    let plan = engine::build_plan(&sources, &roots)?;
+    let extract = preset.extract_zip || cli.extract_zip;
+    let plan = engine::build_plan_with(&sources, &roots, extract)?;
+    for warning in &plan.warnings {
+        eprintln!("警告: {warning}");
+    }
+    // The plan owns a temporary folder for expanded ZIPs; always remove it.
+    let result = run_plan(cli, preset, &sources, &plan);
+    plan.cleanup();
+    result
+}
+
+fn run_plan(
+    cli: &Cli,
+    preset: &Preset,
+    sources: &[PathBuf],
+    plan: &engine::Plan,
+) -> Result<verify::VerificationReport> {
     let policy = cli.conflict.unwrap_or(ConflictPolicy::Skip);
     if !plan.conflicts.is_empty() && policy == ConflictPolicy::Cancel {
         bail!("コピー先に既存のファイルがあります");
@@ -136,7 +154,7 @@ pub fn run_headless(
         );
     }
     let progress = Arc::new(engine::CopyProgress::default());
-    let outcome = engine::execute(&plan, policy, &progress);
+    let outcome = engine::execute(plan, policy, &progress);
     if outcome.cancelled {
         bail!("コピーを中止しました");
     }
@@ -155,7 +173,7 @@ pub fn run_headless(
     if !recycle {
         return Ok(verify::VerificationReport::default());
     }
-    let mut report = verify::verify(&sources, &outcome.written);
+    let mut report = verify::verify_with_extracted(sources, &outcome.written, &plan.extracted);
     report.log_path = verify::write_log(&report).ok();
     if !report.all_verified() {
         bail!(
@@ -164,7 +182,7 @@ pub fn run_headless(
             report.count(verify::Status::Protected)
         );
     }
-    verify::move_verified_to_recycle_bin(&mut report);
+    verify::move_verified_with_extracted(&mut report, &plan.extracted);
     report.log_path = verify::write_log(&report).ok();
     if report.count(verify::Status::MoveFailed) > 0 {
         bail!("一部のコピー元をごみ箱へ移動できませんでした");
@@ -197,7 +215,7 @@ pub fn build_run(preset: &Preset, sources: &[PathBuf]) -> Result<(engine::Plan, 
         );
     }
     let roots = engine::destination_roots(&available, &preset.path)?;
-    let plan = engine::build_plan(sources, &roots)?;
+    let plan = engine::build_plan_with(sources, &roots, preset.extract_zip)?;
     Ok((plan, missing.iter().collect()))
 }
 
@@ -226,6 +244,14 @@ mod tests {
         let cli = parse(&args(&["--conflict", "overwrite"])).unwrap();
         assert_eq!(cli.conflict, Some(ConflictPolicy::Overwrite));
         assert!(parse(&args(&["-Conflict", "bogus"])).is_err());
+    }
+
+    #[test]
+    fn parses_extract_zip_switch() {
+        let cli = parse(&args(&["-ExtractZip", "a.zip"])).unwrap();
+        assert!(cli.extract_zip);
+        assert_eq!(cli.sources.len(), 1);
+        assert!(!parse(&args(&["a.zip"])).unwrap().extract_zip);
     }
 
     #[test]
