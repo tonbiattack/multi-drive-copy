@@ -40,7 +40,6 @@ pub struct App {
     /// Drives Windows reported when the window opened (refreshed on demand).
     available: Vec<char>,
     recycle: bool,
-    extract_zip: bool,
     is_default: bool,
     status: String,
     // Run state.
@@ -49,8 +48,6 @@ pub struct App {
     confirm_open: bool,
     policy: ConflictPolicy,
     recycle_flag: bool,
-    /// `--extract-zip` from the shortcut: force extraction for this run.
-    force_extract: bool,
     progress: Arc<CopyProgress>,
     worker: Option<std::thread::JoinHandle<WorkerResult>>,
     worker_result: Arc<Mutex<Option<WorkerResult>>>,
@@ -63,12 +60,7 @@ pub struct App {
     failed: u64,
 }
 
-pub fn run(
-    startup: StartupMode,
-    sources: Vec<PathBuf>,
-    recycle_flag: bool,
-    extract_flag: bool,
-) -> eframe::Result<()> {
+pub fn run(startup: StartupMode, sources: Vec<PathBuf>, recycle_flag: bool) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([860.0, 660.0])
@@ -81,12 +73,7 @@ pub fn run(
         options,
         Box::new(move |cc| {
             install_fonts(&cc.egui_ctx);
-            Ok(Box::new(App::new(
-                startup,
-                sources,
-                recycle_flag,
-                extract_flag,
-            )))
+            Ok(Box::new(App::new(startup, sources, recycle_flag)))
         }),
     )
 }
@@ -122,12 +109,7 @@ fn install_fonts(ctx: &egui::Context) {
 }
 
 impl App {
-    fn new(
-        startup: StartupMode,
-        sources: Vec<PathBuf>,
-        recycle_flag: bool,
-        extract_flag: bool,
-    ) -> Self {
+    fn new(startup: StartupMode, sources: Vec<PathBuf>, recycle_flag: bool) -> Self {
         let mut settings = Settings::load_default().unwrap_or_default();
         settings.prune_default();
         let available = crate::drives::available();
@@ -144,7 +126,6 @@ impl App {
             drives: Vec::new(),
             available,
             recycle: false,
-            extract_zip: false,
             is_default: false,
             status: String::new(),
             sources,
@@ -152,7 +133,6 @@ impl App {
             confirm_open: false,
             policy: ConflictPolicy::Skip,
             recycle_flag,
-            force_extract: extract_flag,
             progress: Arc::new(CopyProgress::default()),
             worker: None,
             worker_result: Arc::new(Mutex::new(None)),
@@ -190,9 +170,7 @@ impl App {
 
     fn begin_run(&mut self, preset: &Preset) {
         let sources = cli::resolve_sources(&self.sources).unwrap_or_else(|_| self.sources.clone());
-        let mut preset = preset.clone();
-        preset.extract_zip |= self.force_extract;
-        match cli::build_run(&preset, &sources) {
+        match cli::build_run(preset, &sources) {
             Ok((plan, missing)) => {
                 let needs_confirm = !plan.conflicts.is_empty()
                     || !plan.zip_conflicts.is_empty()
@@ -228,25 +206,19 @@ impl App {
         let sources = self.sources.clone();
         let result_slot = self.worker_result.clone();
         *result_slot.lock().unwrap() = None;
-        let plan = pending.plan;
         self.worker = Some(std::thread::spawn(move || {
-            let outcome = engine::execute(&plan, policy, &progress);
+            let outcome = engine::execute(&pending.plan, policy, &progress);
             let mut report = None;
             if recycle && !outcome.cancelled && outcome.failed.is_empty() {
-                let mut verified =
-                    verify::verify_with_extracted(&sources, &outcome.written, &plan.extracted);
+                let mut verified = verify::verify(&sources, &outcome.written);
                 // 1 クリックで終わらせるため、全件一致していればそのままごみ箱へ移す。
                 if verified.all_verified() {
-                    verify::move_verified_with_extracted(&mut verified, &plan.extracted);
+                    verify::move_verified_to_recycle_bin(&mut verified);
                 }
                 verified.log_path = verify::write_log(&verified).ok();
                 report = Some(verified);
             }
-            let result = WorkerResult { outcome, report };
-            // The expanded ZIP sources live in a temporary folder; drop it now
-            // that the copy (and the log) no longer needs the staged files.
-            plan.cleanup();
-            *result_slot.lock().unwrap() = Some(result);
+            *result_slot.lock().unwrap() = Some(WorkerResult { outcome, report });
             WorkerResult {
                 outcome: engine::CopyOutcome::default(),
                 report: None,
@@ -288,14 +260,12 @@ impl App {
             self.relative = preset.relative_display();
             self.drives = preset.drive_letters();
             self.recycle = preset.recycle;
-            self.extract_zip = preset.extract_zip;
             self.is_default = self.settings.default_preset == preset.name;
         } else {
             self.name.clear();
             self.relative.clear();
             self.drives = config::DEFAULT_DRIVES.to_vec();
             self.recycle = false;
-            self.extract_zip = false;
             self.is_default = !self.settings.default_preset.is_empty();
         }
     }
@@ -313,7 +283,6 @@ impl App {
                 letters.iter().map(|c| c.to_string()).collect()
             },
             recycle: self.recycle,
-            extract_zip: self.extract_zip,
         }
     }
 
@@ -421,17 +390,6 @@ impl App {
                                 pending.plan.zip_conflicts.len()
                             ),
                         );
-                    }
-                    if !pending.plan.warnings.is_empty() {
-                        for warning in &pending.plan.warnings {
-                            ui.colored_label(egui::Color32::from_rgb(180, 120, 0), warning);
-                        }
-                    }
-                    if !pending.plan.extracted.is_empty() {
-                        ui.label(format!(
-                            "ZIP {} 件を展開してコピーします。",
-                            pending.plan.extracted.len()
-                        ));
                     }
                     ui.separator();
                     ui.label(format!(
@@ -596,12 +554,6 @@ impl App {
                         &mut self.recycle,
                         "コピー後、検証してからコピー元をごみ箱へ移動",
                     );
-                    ui.end_row();
-                    ui.label("");
-                    ui.vertical(|ui| {
-                        ui.checkbox(&mut self.extract_zip, "ZIP は展開してコピー");
-                        ui.small("ZIP の中身をそのまま各ドライブへ。元の ZIP は検証後にごみ箱へ");
-                    });
                     ui.end_row();
                     ui.label("");
                     ui.vertical(|ui| {

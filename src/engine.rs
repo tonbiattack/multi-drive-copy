@@ -39,15 +39,6 @@ pub struct DirJob {
     pub dest: PathBuf,
 }
 
-/// A `.zip` source that was expanded into a temporary folder before copying.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExtractedZip {
-    /// The archive the user selected.
-    pub zip: PathBuf,
-    /// Folder under `%TEMP%` that holds the archive contents.
-    pub staged_root: PathBuf,
-}
-
 /// Everything a run needs to know before copying.
 #[derive(Debug, Clone, Default)]
 pub struct Plan {
@@ -62,24 +53,11 @@ pub struct Plan {
     pub missing_dirs: Vec<PathBuf>,
     pub total_bytes: u64,
     pub source_count: usize,
-    /// ZIP sources that were expanded (empty when extraction is off).
-    pub extracted: Vec<ExtractedZip>,
-    /// Non-fatal problems, such as a password-protected ZIP copied as-is.
-    pub warnings: Vec<String>,
-    /// Temporary folder that holds the expanded ZIP contents.
-    pub staging: Option<PathBuf>,
 }
 
 impl Plan {
     pub fn total_files(&self) -> u64 {
         self.files.len() as u64
-    }
-
-    /// Remove the temporary folder used for expanded ZIP sources.
-    pub fn cleanup(&self) {
-        if let Some(dir) = &self.staging {
-            let _ = std::fs::remove_dir_all(long(dir));
-        }
     }
 }
 
@@ -119,145 +97,13 @@ fn is_zip(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Temporary folder for expanded ZIP sources.
-fn staging_dir() -> PathBuf {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0);
-    std::env::temp_dir().join(format!("driveflow-extract-{}-{unique}", std::process::id()))
-}
-
-fn sanitize_folder_name(name: &str) -> String {
-    let mut cleaned: String = name
-        .chars()
-        .map(|c| {
-            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    while cleaned.ends_with(['.', ' ']) {
-        cleaned.pop();
-    }
-    if cleaned.is_empty() {
-        "zip".to_string()
-    } else {
-        cleaned
-    }
-}
-
-/// Expand `zip_path` into `staging/<zip name>` and return that folder.
-fn stage_zip(zip_path: &Path, staging: &Path) -> Result<PathBuf> {
-    let stem = zip_path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "zip".to_string());
-    let name = sanitize_folder_name(&stem);
-    let mut root = staging.join(&name);
-    let mut index = 1u32;
-    while root.exists() {
-        root = staging.join(format!("{name} ({index})"));
-        index += 1;
-    }
-    std::fs::create_dir_all(long(&root)).with_context(|| format!("create {}", root.display()))?;
-    match extract_zip_into(zip_path, &root) {
-        Ok(()) => Ok(root),
-        Err(error) => {
-            let _ = std::fs::remove_dir_all(long(&root));
-            Err(error)
-        }
-    }
-}
-
-fn extract_zip_into(zip_path: &Path, root: &Path) -> Result<()> {
-    let file = std::fs::File::open(long(zip_path))
-        .with_context(|| format!("open {}", zip_path.display()))?;
-    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file))
-        .map_err(|error| anyhow::anyhow!("{error}"))?;
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-        // Entries that would escape the staging folder (.., absolute paths) are
-        // skipped rather than rejected; the rest of the archive still copies.
-        let Some(relative) = entry.enclosed_name() else {
-            continue;
-        };
-        if entry.is_symlink() {
-            continue;
-        }
-        let name = entry.name().to_string();
-        let out = root.join(&relative);
-        if entry.is_dir() {
-            std::fs::create_dir_all(long(&out))?;
-            continue;
-        }
-        if let Some(parent) = out.parent() {
-            std::fs::create_dir_all(long(parent))?;
-        }
-        let mut writer = std::fs::File::create(long(&out))
-            .with_context(|| format!("create {}", out.display()))?;
-        std::io::copy(&mut entry, &mut writer).with_context(|| format!("extract {name}"))?;
-    }
-    Ok(())
-}
-
 /// Expand sources into jobs for every destination root.
 pub fn build_plan(sources: &[PathBuf], dest_roots: &[PathBuf]) -> Result<Plan> {
-    build_plan_with(sources, dest_roots, false)
-}
-
-/// Like [`build_plan`], optionally expanding `.zip` sources into a temporary
-/// folder first. Each archive is copied as the folder
-/// `<temp>\driveflow-extract-…\<zip name>\…`; the archive itself is recorded
-/// in [`Plan::extracted`] so it can be recycled once the copy is verified.
-pub fn build_plan_with(
-    sources: &[PathBuf],
-    dest_roots: &[PathBuf],
-    extract_zip: bool,
-) -> Result<Plan> {
     let mut plan = Plan {
         destinations: dest_roots.to_vec(),
         source_count: sources.len(),
         ..Plan::default()
     };
-
-    let mut effective: Vec<PathBuf> = Vec::new();
-    if extract_zip {
-        let staging = staging_dir();
-        for source in sources {
-            if source.is_file() && is_zip(source) {
-                match stage_zip(source, &staging) {
-                    Ok(root) => {
-                        plan.extracted.push(ExtractedZip {
-                            zip: source.clone(),
-                            staged_root: root.clone(),
-                        });
-                        effective.push(root);
-                    }
-                    Err(error) => {
-                        plan.warnings.push(format!(
-                            "ZIP を展開できなかったため ZIP のままコピーします: {} ({error})",
-                            source.display()
-                        ));
-                        effective.push(source.clone());
-                    }
-                }
-            } else {
-                effective.push(source.clone());
-            }
-        }
-        if plan.extracted.is_empty() {
-            let _ = std::fs::remove_dir_all(long(&staging));
-        } else {
-            plan.staging = Some(staging);
-        }
-    } else {
-        effective.extend(sources.iter().cloned());
-    }
 
     for root in dest_roots {
         if let Ok(meta) = std::fs::metadata(long(root)) {
@@ -276,7 +122,7 @@ pub fn build_plan_with(
             }
         }
 
-        for source in &effective {
+        for source in sources {
             let name = source
                 .file_name()
                 .with_context(|| format!("invalid source: {}", source.display()))?;
@@ -687,96 +533,6 @@ mod tests {
         std::fs::write(root.join("a.txt"), b"1").unwrap();
         std::fs::write(root.join("a (1).txt"), b"2").unwrap();
         assert_eq!(unique_path(&root.join("a.txt")), root.join("a (2).txt"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    fn make_zip(path: &Path, files: &[(&str, &[u8])]) {
-        let file = std::fs::File::create(path).unwrap();
-        let mut writer = zip::ZipWriter::new(file);
-        for (name, payload) in files {
-            writer
-                .start_file(*name, zip::write::SimpleFileOptions::default())
-                .unwrap();
-            writer.write_all(payload).unwrap();
-        }
-        writer.finish().unwrap();
-    }
-
-    #[test]
-    fn keeps_zip_when_extraction_is_off() {
-        let root = sandbox("zip-off");
-        let zip_path = root.join("photos.zip");
-        make_zip(&zip_path, &[("a.txt", b"payload")]);
-        let dest = root.join("dest");
-        std::fs::create_dir_all(&dest).unwrap();
-
-        let plan = build_plan(&[zip_path.clone()], std::slice::from_ref(&dest)).unwrap();
-        assert!(plan.extracted.is_empty());
-        assert!(plan.staging.is_none());
-        assert_eq!(plan.files.len(), 1);
-        assert_eq!(plan.files[0].dest, dest.join("photos.zip"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn expands_zip_sources_when_requested() {
-        let root = sandbox("zip-on");
-        let zip_path = root.join("Photos.zip");
-        make_zip(
-            &zip_path,
-            &[("album/a.txt", b"payload"), ("album/b.txt", b"second")],
-        );
-        let dest = root.join("dest");
-        std::fs::create_dir_all(&dest).unwrap();
-
-        let plan = build_plan_with(
-            std::slice::from_ref(&zip_path),
-            std::slice::from_ref(&dest),
-            true,
-        )
-        .unwrap();
-        assert_eq!(plan.extracted.len(), 1);
-        assert_eq!(plan.extracted[0].zip, zip_path);
-        let staging = plan.staging.clone().expect("staging folder");
-        assert!(staging.exists());
-        assert_eq!(plan.files.len(), 2);
-        assert!(
-            plan.files
-                .iter()
-                .all(|file| file.dest.starts_with(dest.join("Photos")))
-        );
-
-        let progress = CopyProgress::default();
-        let outcome = execute(&plan, ConflictPolicy::Overwrite, &progress);
-        assert_eq!(outcome.copied, 2);
-        assert_eq!(
-            std::fs::read(dest.join("Photos/album/a.txt")).unwrap(),
-            b"payload"
-        );
-
-        plan.cleanup();
-        assert!(!staging.exists());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn broken_zip_falls_back_to_copying_the_archive() {
-        let root = sandbox("zip-broken");
-        let zip_path = root.join("broken.zip");
-        std::fs::write(&zip_path, b"not a zip").unwrap();
-        let dest = root.join("dest");
-        std::fs::create_dir_all(&dest).unwrap();
-
-        let plan = build_plan_with(
-            std::slice::from_ref(&zip_path),
-            std::slice::from_ref(&dest),
-            true,
-        )
-        .unwrap();
-        assert!(plan.extracted.is_empty());
-        assert_eq!(plan.warnings.len(), 1);
-        assert_eq!(plan.files.len(), 1);
-        assert_eq!(plan.files[0].dest, dest.join("broken.zip"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

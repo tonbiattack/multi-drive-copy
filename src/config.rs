@@ -33,13 +33,6 @@ pub struct Preset {
     /// Move verified sources to the Recycle Bin after a successful copy.
     #[serde(default, skip_serializing_if = "is_false")]
     pub recycle: bool,
-    /// Expand `.zip` sources and copy their contents instead of the archive.
-    #[serde(
-        default,
-        rename = "extractZip",
-        skip_serializing_if = "is_false"
-    )]
-    pub extract_zip: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -258,14 +251,12 @@ mod tests {
             path: r"Main\AV".into(),
             drives: vec!["E".into(), "F".into(), "G".into()],
             recycle: true,
-            extract_zip: false,
         });
         settings.presets.push(Preset {
             name: "既定 (Backup)".into(),
             path: "Backup".into(),
             drives: vec![],
             recycle: false,
-            extract_zip: false,
         });
         settings.last_selected_preset = "AV".into();
         settings.default_preset = "AV".into();
@@ -328,7 +319,6 @@ mod tests {
             path: String::new(),
             drives: vec![],
             recycle: false,
-            extract_zip: false,
         };
         assert_eq!(preset.drive_letters(), vec!['E', 'F', 'G']);
         assert_eq!(preset.relative_display(), "(ドライブ直下)");
@@ -349,32 +339,10 @@ mod tests {
     }
 
     #[test]
-    fn prune_default_clears_unknown_preset() {
-        let mut settings = Settings::default();
+    fn prune_default_clears_unknown_preset() {        let mut settings = Settings::default();
         settings.default_preset = "gone".into();
         assert!(settings.prune_default());
         assert!(settings.default_preset.is_empty());
-    }
-
-    #[test]
-    fn extract_zip_is_written_only_when_enabled() {
-        let base = Preset {
-            name: "x".into(),
-            path: String::new(),
-            drives: vec![],
-            recycle: false,
-            extract_zip: false,
-        };
-        let plain = serde_json::to_string(&base).unwrap();
-        assert!(!plain.contains("extractZip"));
-        let zipped = serde_json::to_string(&Preset {
-            extract_zip: true,
-            ..base
-        })
-        .unwrap();
-        assert!(zipped.contains("\"extractZip\":true"));
-        let parsed: Preset = serde_json::from_str(&zipped).unwrap();
-        assert!(parsed.extract_zip);
     }
 
     #[test]
@@ -386,7 +354,6 @@ mod tests {
             path: String::new(),
             drives: vec![],
             recycle: false,
-            extract_zip: false,
         });
         assert_eq!(
             resolve_startup_mode(Some("X"), false, false, 2, &settings),
