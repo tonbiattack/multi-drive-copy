@@ -1,6 +1,6 @@
 [package]
 name = "multi-drive-copy"
-version = "2.4.0"
+version = "2.4.1"
 edition = "2024"
 description = "Copy files and folders to several drives at once, then verify and recycle the source"
 license = "MIT"
@@ -25,5 +25,6 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
 
 

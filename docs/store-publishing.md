@@ -45,7 +45,7 @@ Partner Center 側の作業をまとめます。
 | 項目 | 内容 |
 | --- | --- |
 | 説明 | `docs/store-listing.md` の下書きを使用 |
-| スクリーンショット | 1366×768（16:9）。`docs/store-screenshots/` の `01-settings.png` / `02-confirm.png` / `03-result.png` を使用（1〜10 枚） |
+| スクリーンショット | 1366×768（16:9）。`docs/store-screenshots/` の `01-settings.png` / `02-confirm.png` / `03-result.png` / `04-progress.png` を使用（1〜10 枚） |
 | アプリのアイコン | `packaging/assets/` のもの（提出時に自動） |
 | カテゴリ | ユーティリティ / ファイル管理 |
 | 年齢レーティング | IARC の質問票に回答（暴力・成人向けコンテンツは無し） |
@@ -88,4 +88,5 @@ Store が署名・ホスティング・更新を担当するため、提出す�
 
 Store を使わない場合は、GitHub Releases の `.msix` またはポータブル zip を
 winget-pkgs に登録する方法もあります。MSIX の方が更新が楽です。
+
 
