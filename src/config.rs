@@ -83,6 +83,9 @@ pub struct Settings {
         rename = "defaultPreset"
     )]
     pub default_preset: String,
+    /// UI color scheme. `None` follows the Windows theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark_mode: Option<bool>,
 }
 
 impl Settings {
@@ -339,12 +342,25 @@ mod tests {
     }
 
     #[test]
-    fn prune_default_clears_unknown_preset() {        let mut settings = Settings::default();
+    fn prune_default_clears_unknown_preset() {
+        let mut settings = Settings::default();
         settings.default_preset = "gone".into();
         assert!(settings.prune_default());
         assert!(settings.default_preset.is_empty());
     }
 
+    #[test]
+    fn dark_mode_is_optional_in_the_file() {
+        let text = serde_json::to_string(&Settings::default()).unwrap();
+        assert!(!text.contains("dark_mode"));
+
+        let mut settings = Settings::default();
+        settings.dark_mode = Some(true);
+        let text = serde_json::to_string(&settings).unwrap();
+        assert!(text.contains("\"dark_mode\":true"));
+        let loaded: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(loaded.dark_mode, Some(true));
+    }
     #[test]
     fn startup_mode_priority() {
         let mut settings = Settings::default();

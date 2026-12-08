@@ -368,7 +368,8 @@ pub fn execute(plan: &Plan, policy: ConflictPolicy, progress: &CopyProgress) -> 
                 }
                 if index % 32 == 0 {
                     let shown = job.source.display().to_string();
-                progress.set_current(format!("コピー中: {}", shown.trim_start_matches(r"\\?\")));
+                    progress
+                        .set_current(format!("コピー中: {}", shown.trim_start_matches(r"\\?\")));
                 }
                 let result = copy_one(job, policy, check_exists, &mut created);
                 if let Ok((_, _, size, false)) = &result {
@@ -537,4 +538,3 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
-

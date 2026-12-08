@@ -40,6 +40,7 @@ pub struct App {
     drives: Vec<char>,
     /// Drives Windows reported when the window opened (refreshed on demand).
     available: Vec<char>,
+    dark: bool,
     recycle: bool,
     is_default: bool,
     status: String,
@@ -67,10 +68,15 @@ pub fn run(startup: StartupMode, sources: Vec<PathBuf>, recycle_flag: bool) -> e
             .with_inner_size([1080.0, 720.0])
             .with_min_inner_size([840.0, 560.0])
             .with_title("DriveFlow")
-        // Explorer の「送る」は 32,767 文字の上限がある。ドロップはその制限を受けない。
-        .with_drag_and_drop(true),
+            // Explorer の「送る」は 32,767 文字の上限がある。ドロップはその制限を受けない。
+            .with_drag_and_drop(true),
         ..Default::default()
     };
+    let dark = config::Settings::load_default()
+        .ok()
+        .and_then(|s| s.dark_mode)
+        .unwrap_or_else(system_dark);
+    theme::set_dark(dark);
     eframe::run_native(
         "DriveFlow",
         options,
@@ -82,6 +88,21 @@ pub fn run(startup: StartupMode, sources: Vec<PathBuf>, recycle_flag: bool) -> e
     )
 }
 
+/// Windows 10/11 light/dark preference, read from the registry.
+fn system_dark() -> bool {
+    let output = std::process::Command::new("reg")
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "/v",
+            "AppsUseLightTheme",
+        ])
+        .output();
+    match output {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).contains("0x0"),
+        Err(_) => false,
+    }
+}
 fn install_fonts(ctx: &egui::Context) {
     let candidates = [
         r"C:\Windows\Fonts\YuGothM.ttc",
@@ -127,7 +148,6 @@ fn install_fonts(ctx: &egui::Context) {
         }
     }
     ctx.set_fonts(fonts);
-    ctx.set_visuals(egui::Visuals::light());
 }
 
 impl App {
@@ -147,6 +167,7 @@ impl App {
             relative: String::new(),
             drives: Vec::new(),
             available,
+            dark: theme::is_dark(),
             recycle: false,
             is_default: false,
             status: String::new(),
@@ -213,6 +234,15 @@ impl App {
         }
     }
 
+    fn toggle_dark(&mut self, ctx: &egui::Context) {
+        self.dark = !self.dark;
+        theme::set_dark(self.dark);
+        theme::install(ctx);
+        if let Ok(mut settings) = Settings::load_default() {
+            settings.dark_mode = Some(self.dark);
+            let _ = settings.save_default();
+        }
+    }
     fn start_copy(&mut self) {
         let Some(pending) = self.pending.take() else {
             return;
@@ -231,7 +261,11 @@ impl App {
         self.worker = Some(std::thread::spawn(move || {
             let outcome = engine::execute(&pending.plan, policy, &progress);
             let mut report = None;
-            if recycle && !outcome.cancelled && outcome.failed.is_empty() && !outcome.written.is_empty() {
+            if recycle
+                && !outcome.cancelled
+                && outcome.failed.is_empty()
+                && !outcome.written.is_empty()
+            {
                 let mut verified = verify::verify(&sources, &outcome.written);
                 // 1 クリックで終わらせるため、全件一致していればそのままごみ箱へ移す。
                 if verified.all_verified() {
@@ -286,7 +320,10 @@ impl App {
                 .show(ctx, |ui| {
                     egui::Frame::none()
                         .fill(egui::Color32::from_rgb(255, 255, 255))
-                        .stroke(egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(30, 120, 220)))
+                        .stroke(egui::Stroke::new(
+                            2.0_f32,
+                            egui::Color32::from_rgb(30, 120, 220),
+                        ))
                         .inner_margin(egui::Margin::symmetric(24.0, 16.0))
                         .show(ui, |ui| {
                             ui.heading("ここにドロップしてコピー");
@@ -461,8 +498,8 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .frame(
                 egui::Frame::window(&ctx.style())
-                    .fill(theme::SURFACE)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .fill(theme::surface())
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
                     .rounding(egui::Rounding::same(theme::RADIUS_LG))
                     .inner_margin(egui::Margin::same(24.0)),
             )
@@ -481,8 +518,8 @@ impl App {
                 );
                 ui.add_space(12.0);
                 egui::Frame::none()
-                    .fill(theme::BG)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .fill(theme::bg())
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
                     .rounding(egui::Rounding::same(theme::RADIUS))
                     .inner_margin(egui::Margin::same(12.0))
                     .show(ui, |ui| {
@@ -494,13 +531,13 @@ impl App {
                                 egui::Label::new(
                                     egui::RichText::new("送信元")
                                         .font(theme::body(11.5))
-                                        .color(theme::MUTED),
+                                        .color(theme::muted_fg()),
                                 ),
                             );
                             ui.label(
                                 egui::RichText::new(format!("{} 件", self.sources.len()))
                                     .font(theme::body(12.5))
-                                    .color(theme::TEXT),
+                                    .color(theme::text()),
                             );
                         });
                         ui.horizontal_wrapped(|ui| {
@@ -509,7 +546,7 @@ impl App {
                                 egui::Label::new(
                                     egui::RichText::new("コピー先")
                                         .font(theme::body(11.5))
-                                        .color(theme::MUTED),
+                                        .color(theme::muted_fg()),
                                 ),
                             );
                             for (index, dest) in destinations.iter().enumerate() {
@@ -517,13 +554,13 @@ impl App {
                                     ui.label(
                                         egui::RichText::new("・")
                                             .font(theme::body(11.0))
-                                            .color(theme::FAINT),
+                                            .color(theme::faint()),
                                     );
                                 }
                                 ui.label(
                                     egui::RichText::new(dest.display().to_string())
                                         .font(theme::mono(11.0))
-                                        .color(theme::TEXT),
+                                        .color(theme::text()),
                                 );
                             }
                         });
@@ -531,8 +568,11 @@ impl App {
                 ui.add_space(12.0);
                 if !conflicts.is_empty() || !zip_conflicts.is_empty() {
                     egui::Frame::none()
-                        .fill(theme::WARN_TINT)
-                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0xF0, 0xDA, 0xB5)))
+                        .fill(theme::warn_tint())
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            egui::Color32::from_rgb(0xF0, 0xDA, 0xB5),
+                        ))
                         .rounding(egui::Rounding::same(theme::RADIUS))
                         .inner_margin(egui::Margin::same(12.0))
                         .show(ui, |ui| {
@@ -543,14 +583,14 @@ impl App {
                                     conflicts.len() + zip_conflicts.len()
                                 ))
                                 .font(theme::body(12.5))
-                                .color(theme::WARN)
+                                .color(theme::warn())
                                 .strong(),
                             );
                             for path in conflicts.iter().take(4) {
                                 ui.label(
                                     egui::RichText::new(path.display().to_string())
                                         .font(theme::mono(10.5))
-                                        .color(theme::WARN),
+                                        .color(theme::warn()),
                                 );
                             }
                             if conflicts.len() + zip_conflicts.len() > 4 {
@@ -559,7 +599,11 @@ impl App {
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
                                 ui.radio_value(&mut policy, ConflictPolicy::Skip, "既存を残す");
-                                ui.radio_value(&mut policy, ConflictPolicy::Overwrite, "上書きする");
+                                ui.radio_value(
+                                    &mut policy,
+                                    ConflictPolicy::Overwrite,
+                                    "上書きする",
+                                );
                             });
                         });
                     ui.add_space(10.0);
@@ -602,14 +646,14 @@ impl App {
             .exact_width(270.0)
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG)
+                    .fill(theme::bg())
                     .inner_margin(egui::Margin::symmetric(16.0, 18.0)),
             )
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new("DriveFlow")
                         .font(theme::body(20.0))
-                        .color(theme::TEXT)
+                        .color(theme::text())
                         .strong(),
                 );
                 ui.add_space(1.0);
@@ -658,7 +702,10 @@ impl App {
                     }
                 });
                 ui.add_space(14.0);
-                theme::muted(ui, "右クリック →「送る」で 1 回実行。大量のファイルはこの画面へドロップ。");
+                theme::muted(
+                    ui,
+                    "右クリック →「送る」で 1 回実行。大量のファイルはこの画面へドロップ。",
+                );
             });
 
         if request_new {
@@ -690,7 +737,7 @@ impl App {
             .exact_width(250.0)
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG)
+                    .fill(theme::bg())
                     .inner_margin(egui::Margin::symmetric(18.0, 18.0)),
             )
             .show_animated(ctx, ctx.screen_rect().width() >= 1000.0, |ui| {
@@ -710,13 +757,13 @@ impl App {
                         ui.label(
                             egui::RichText::new(format!("{}", index + 1))
                                 .font(theme::body(11.0))
-                                .color(theme::ACCENT)
+                                .color(theme::accent())
                                 .strong(),
                         );
                         ui.label(
                             egui::RichText::new(*text)
                                 .font(theme::body(12.0))
-                                .color(theme::TEXT),
+                                .color(theme::text()),
                         );
                     });
                 }
@@ -731,23 +778,31 @@ impl App {
                     "未接続のドライブは飛ばす",
                 ] {
                     ui.horizontal(|ui| {
-                        theme::dot(ui, theme::FAINT);
+                        theme::dot(ui, theme::faint());
                         ui.label(
                             egui::RichText::new(note)
                                 .font(theme::body(11.5))
-                                .color(theme::MUTED),
+                                .color(theme::muted_fg()),
                         );
                     });
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     theme::mono_label(ui, format!("DriveFlow {}", env!("CARGO_PKG_VERSION")));
+                    let label = if self.dark {
+                        "ライト表示に切り替える"
+                    } else {
+                        "ダーク表示に切り替える"
+                    };
+                    if theme::ghost(ui, label).clicked() {
+                        self.toggle_dark(ui.ctx());
+                    }
                 });
             });
 
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG)
+                    .fill(theme::bg())
                     .inner_margin(egui::Margin::same(20.0)),
             )
             .show(ctx, |ui| {
@@ -790,13 +845,8 @@ impl App {
                                     } else {
                                         None
                                     };
-                                    let chip = theme::drive_chip(
-                                        ui,
-                                        letter,
-                                        label,
-                                        is_on,
-                                        !is_available,
-                                    );
+                                    let chip =
+                                        theme::drive_chip(ui, letter, label, is_on, !is_available);
                                     if chip.clicked() {
                                         if is_on {
                                             self.drives.retain(|c| *c != letter);
@@ -870,11 +920,11 @@ impl App {
                                 let color = if self.status.contains("できません")
                                     || self.status.contains("入力して")
                                 {
-                                    theme::DANGER
+                                    theme::danger()
                                 } else if self.status.contains("しました") {
-                                    theme::SUCCESS
+                                    theme::success()
                                 } else {
-                                    theme::MUTED
+                                    theme::muted_fg()
                                 };
                                 ui.horizontal(|ui| {
                                     theme::dot(ui, color);
@@ -913,8 +963,8 @@ impl App {
         egui::TopBottomPanel::bottom("run_bar")
             .frame(
                 egui::Frame::none()
-                    .fill(theme::SURFACE)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .fill(theme::surface())
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
                     .inner_margin(egui::Margin::symmetric(20.0, 12.0)),
             )
             .show(ctx, |ui| {
@@ -922,7 +972,7 @@ impl App {
                     ui.label(
                         egui::RichText::new(format!("{} 件を選択中", self.sources.len()))
                             .font(theme::body(12.5))
-                            .color(theme::TEXT),
+                            .color(theme::text()),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if theme::primary(ui, "この設定でコピー").clicked() {
@@ -945,7 +995,7 @@ impl App {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG)
+                    .fill(theme::bg())
                     .inner_margin(egui::Margin::same(20.0)),
             )
             .show(ctx, |ui| {
@@ -958,20 +1008,20 @@ impl App {
                         ui.label(
                             egui::RichText::new("コピーしています")
                                 .font(theme::body(13.0))
-                                .color(theme::MUTED),
+                                .color(theme::muted_fg()),
                         );
                         ui.add_space(2.0);
                         ui.label(
                             egui::RichText::new(format!("{percent:.0} %"))
                                 .font(theme::body(40.0))
-                                .color(theme::TEXT)
+                                .color(theme::text())
                                 .strong(),
                         );
                         ui.add_space(8.0);
                         ui.add(
                             egui::ProgressBar::new(percent / 100.0)
                                 .desired_width(420.0)
-                                .fill(theme::ACCENT),
+                                .fill(theme::accent()),
                         );
                         ui.add_space(10.0);
                         ui.label(
@@ -983,7 +1033,7 @@ impl App {
                                 human_size(bytes_total)
                             ))
                             .font(theme::body(12.0))
-                            .color(theme::MUTED),
+                            .color(theme::muted_fg()),
                         );
                         ui.add_space(18.0);
                         let shown = current.to_string();
@@ -1003,7 +1053,7 @@ impl App {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG)
+                    .fill(theme::bg())
                     .inner_margin(egui::Margin::same(20.0)),
             )
             .show(ctx, |ui| {
@@ -1026,7 +1076,7 @@ impl App {
                                 self.copied, self.skipped, self.failed
                             ))
                             .font(theme::body(11.5))
-                            .color(theme::MUTED),
+                            .color(theme::muted_fg()),
                         );
                         ui.add_space(10.0);
                     }
@@ -1037,29 +1087,28 @@ impl App {
                             + report.count(verify::Status::MoveFailed);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 36.0;
-                            theme::stat(
-                                ui,
-                                &report.files.len().to_string(),
-                                "対象",
-                                theme::TEXT,
-                            );
+                            theme::stat(ui, &report.files.len().to_string(), "対象", theme::text());
                             theme::stat(
                                 ui,
                                 &report.successful().to_string(),
                                 "検証成功",
-                                theme::SUCCESS,
+                                theme::success(),
                             );
                             theme::stat(
                                 ui,
                                 &report.moved_files().to_string(),
                                 "ごみ箱へ",
-                                theme::ACCENT,
+                                theme::accent(),
                             );
                             theme::stat(
                                 ui,
                                 &issues.to_string(),
                                 "要確認",
-                                if issues > 0 { theme::DANGER } else { theme::FAINT },
+                                if issues > 0 {
+                                    theme::danger()
+                                } else {
+                                    theme::faint()
+                                },
                             );
                         });
                         ui.add_space(4.0);
@@ -1076,14 +1125,12 @@ impl App {
                         );
                         let can_move = report.verified_files() > 0
                             && report.files.iter().all(|f| {
-                                matches!(
-                                    f.status,
-                                    verify::Status::Verified | verify::Status::Moved
-                                )
+                                matches!(f.status, verify::Status::Verified | verify::Status::Moved)
                             });
                         if can_move && self.recycle_flag {
                             ui.add_space(10.0);
-                            if theme::ghost(ui, "検証済みの元データをごみ箱へ移動").clicked() {
+                            if theme::ghost(ui, "検証済みの元データをごみ箱へ移動").clicked()
+                            {
                                 if let Some(current) = self.report.as_mut() {
                                     verify::move_verified_to_recycle_bin(current);
                                     if let Err(error) = verify::write_log(current) {
@@ -1109,7 +1156,7 @@ impl App {
                                                 62,
                                             ))
                                             .font(theme::mono(11.5))
-                                            .color(theme::TEXT),
+                                            .color(theme::text()),
                                         );
                                         ui.label(
                                             egui::RichText::new(file.status.label())
@@ -1129,7 +1176,7 @@ impl App {
                                                 96,
                                             ))
                                             .font(theme::body(10.5))
-                                            .color(theme::MUTED),
+                                            .color(theme::muted_fg()),
                                         );
                                     }
                                 }
@@ -1142,7 +1189,7 @@ impl App {
                                                 62,
                                             ))
                                             .font(theme::mono(11.5))
-                                            .color(theme::TEXT),
+                                            .color(theme::text()),
                                         );
                                         ui.label(
                                             egui::RichText::new(folder.status.label())
@@ -1154,7 +1201,7 @@ impl App {
                                         ui.label(
                                             egui::RichText::new(format!("    {}", folder.reason))
                                                 .font(theme::body(11.0))
-                                                .color(theme::MUTED),
+                                                .color(theme::muted_fg()),
                                         );
                                     }
                                 }
@@ -1163,7 +1210,7 @@ impl App {
                         ui.label(
                             egui::RichText::new("コピーに失敗しました")
                                 .font(theme::body(13.0))
-                                .color(theme::DANGER)
+                                .color(theme::danger())
                                 .strong(),
                         );
                         ui.add_space(6.0);
@@ -1175,7 +1222,7 @@ impl App {
                                 self.failed
                             ))
                             .font(theme::body(13.0))
-                            .color(theme::DANGER)
+                            .color(theme::danger())
                             .strong(),
                         );
                         ui.add_space(6.0);
@@ -1185,16 +1232,21 @@ impl App {
                     } else {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 36.0;
-                            theme::stat(ui, &self.copied.to_string(), "コピー", theme::TEXT);
-                            theme::stat(ui, &self.skipped.to_string(), "スキップ", theme::MUTED);
+                            theme::stat(ui, &self.copied.to_string(), "コピー", theme::text());
+                            theme::stat(
+                                ui,
+                                &self.skipped.to_string(),
+                                "スキップ",
+                                theme::muted_fg(),
+                            );
                             theme::stat(
                                 ui,
                                 &self.failed.to_string(),
                                 "失敗",
                                 if self.failed > 0 {
-                                    theme::DANGER
+                                    theme::danger()
                                 } else {
-                                    theme::FAINT
+                                    theme::faint()
                                 },
                             );
                         });
@@ -1221,7 +1273,7 @@ impl App {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG)
+                    .fill(theme::bg())
                     .inner_margin(egui::Margin::same(20.0)),
             )
             .show(ctx, |ui| {
@@ -1231,7 +1283,7 @@ impl App {
                     ui.label(
                         egui::RichText::new(message)
                             .font(theme::body(12.5))
-                            .color(theme::MUTED),
+                            .color(theme::muted_fg()),
                     );
                     ui.add_space(14.0);
                     if theme::primary(ui, "設定を開く").clicked() {
@@ -1249,8 +1301,11 @@ impl eframe::App for App {
         self.handle_file_drop(ctx);
         // Repaint the whole canvas each frame so switching views never leaves
         // remnants of the previous screen around the panels.
-        ctx.layer_painter(egui::LayerId::background())
-            .rect_filled(ctx.screen_rect(), 0.0, theme::BG);
+        ctx.layer_painter(egui::LayerId::background()).rect_filled(
+            ctx.screen_rect(),
+            0.0,
+            theme::bg(),
+        );
         match self.view {
             View::Settings => self.draw_settings(ctx),
             View::Run => {
@@ -1260,7 +1315,7 @@ impl eframe::App for App {
                     egui::CentralPanel::default()
                         .frame(
                             egui::Frame::none()
-                                .fill(theme::BG)
+                                .fill(theme::bg())
                                 .inner_margin(egui::Margin::same(20.0)),
                         )
                         .show(ctx, |ui| {
@@ -1311,7 +1366,7 @@ fn human_size(bytes: u64) -> String {
 
 fn status_color(status: verify::Status) -> egui::Color32 {
     match status {
-        verify::Status::Verified | verify::Status::Moved => theme::SUCCESS,
+        verify::Status::Verified | verify::Status::Moved => theme::success(),
         verify::Status::Mismatch | verify::Status::MoveFailed => {
             egui::Color32::from_rgb(190, 40, 40)
         }
@@ -1409,12 +1464,3 @@ pub fn sync_send_to(settings: &Settings) -> anyhow::Result<()> {
     }
     Ok(())
 }
-
-
-
-
-
-
-
-
-

@@ -4,8 +4,8 @@
 //! the settings window: the UI reads the drives Windows reports right now and
 //! lets the user tick any of them (A: through Z:).
 
-use windows::core::HSTRING;
 use windows::Win32::Storage::FileSystem::{GetLogicalDrives, GetVolumeInformationW};
+use windows::core::HSTRING;
 
 /// Drive letters currently present on this machine, ordered A..Z.
 pub fn available() -> Vec<char> {
