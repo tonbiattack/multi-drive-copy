@@ -1,4 +1,4 @@
-﻿# Builds the DriveFlow MSIX package from the release binaries.
+# Builds the DriveFlow MSIX package from the release binaries.
 #
 #   pwsh -File packaging\build-msix.ps1             # build + pack (unsigned)
 #   pwsh -File packaging\build-msix.ps1 -Sign       # + self-signed dev signature
@@ -9,6 +9,11 @@ param(
     [switch]$SkipBuild,
     [switch]$Sign,
     [string]$Version,
+    # Partner Center reserves the identity. Pass these when they differ from
+    # packaging\AppxManifest.xml.
+    [string]$IdentityName,
+    [string]$Publisher,
+    [string]$PublisherDisplayName,
     [string]$OutputDir = (Join-Path $PSScriptRoot 'out')
 )
 
@@ -60,14 +65,24 @@ $assets = Join-Path $layout 'Assets'
 New-Item -ItemType Directory -Force -Path $assets | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'assets\*.png') $assets
 
-# Stamp the identity version into the staged manifest.
+# Stamp the identity version into the staged manifest. Only the <Identity>
+# element changes: TargetDeviceFamily MinVersion must stay an OS version
+# such as 10.0.19041.0, or Partner Center rejects the package.
 $manifestText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'AppxManifest.xml'))
 $manifestText = [regex]::Replace(
     $manifestText,
-    'Version="[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"',
-    "Version=`"$msixVersion`"",
-    1
+    '(?s)(<Identity[^>]*?Version=")[0-9.]+(")',
+    "`${1}$msixVersion`${2}"
 )
+if ($IdentityName) {
+    $manifestText = [regex]::Replace($manifestText, '(?s)(<Identity[^>]*?Name=")[^"]+(")', "`${1}$IdentityName`${2}")
+}
+if ($Publisher) {
+    $manifestText = [regex]::Replace($manifestText, '(?s)(<Identity[^>]*?Publisher=")[^"]+(")', "`${1}$Publisher`${2}")
+}
+if ($PublisherDisplayName) {
+    $manifestText = [regex]::Replace($manifestText, '(<PublisherDisplayName>)[^<]+(</PublisherDisplayName>)', "`${1}$PublisherDisplayName`${2}")
+}
 [IO.File]::WriteAllText(
     (Join-Path $layout 'AppxManifest.xml'),
     $manifestText,
@@ -86,6 +101,25 @@ if (Test-Path $msix) { Remove-Item $msix -Force }
 & $makeappx pack /d $layout /p $msix /o
 if ($LASTEXITCODE -ne 0) { throw "makeappx failed ($LASTEXITCODE)" }
 Write-Host "packed: $msix"
+
+# Sanity check the packed manifest before it reaches Partner Center.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [IO.Compression.ZipFile]::OpenRead($msix)
+try {
+    $entry = $zip.Entries | Where-Object { $_.FullName -eq 'AppxManifest.xml' }
+    $reader = New-Object IO.StreamReader($entry.Open())
+    $packed = $reader.ReadToEnd()
+    $reader.Close()
+} finally {
+    $zip.Dispose()
+}
+$packedXml = [xml]$packed
+$family = @($packedXml.Package.Dependencies.TargetDeviceFamily)[0]
+if ($family.MinVersion -notmatch '^10\.') {
+    throw "TargetDeviceFamily MinVersion が OS バージョンではありません: $($family.MinVersion)"
+}
+Write-Host "identity: name=$($packedXml.Package.Identity.Name) version=$($packedXml.Package.Identity.Version) publisher=$($packedXml.Package.Identity.Publisher)"
+Write-Host "target: $($family.MinVersion) - $($family.MaxVersionTested)"
 
 if ($Sign) {
     $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Directory -ErrorAction SilentlyContinue |

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>プライバシーポリシー — DriveFlow</title>
+<style>
+  :root { color-scheme: light dark; --fg:#1f2328; --muted:#59636e; --bg:#ffffff; --line:#d1d9e0; --accent:#1f6feb; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e6edf3; --muted:#9198a1; --bg:#0d1117; --line:#30363d; --accent:#4493f8; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.8 -apple-system, "Segoe UI", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 24px 96px; }
+  h1 { font-size: 30px; letter-spacing: .01em; margin: 0 0 8px; }
+  .lead { color: var(--muted); margin: 0 0 40px; }
+  h2 { font-size: 19px; margin: 40px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  ul { padding-left: 1.3em; }
+  li { margin: 6px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: color-mix(in srgb, var(--line) 35%, transparent); font-weight: 600; }
+  code { font-size: .92em; background: color-mix(in srgb, var(--line) 45%, transparent); padding: 1px 5px; border-radius: 4px; }
+  a { color: var(--accent); }
+  footer { margin-top: 56px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>プライバシーポリシー</h1>
+  <p class="lead">DriveFlow（Microsoft Store アプリ）— 最終更新 2026-12-09</p>
+
+  <p>DriveFlow（以下「本アプリ」）は、利用者のファイルを取り扱うデスクトップアプリです。本アプリが扱う情報と、その取り扱いを次に示します。</p>
+
+  <h2>収集しない情報</h2>
+  <p>本アプリは、利用者に関する情報を外部へ送信しません。</p>
+  <ul>
+    <li>ネットワーク通信を行いません（更新確認・利用状況の送信・広告・解析を含む）</li>
+    <li>アカウント情報、氏名、メールアドレスなどを取得しません</li>
+    <li>コピーしたファイルの内容やファイル名を収集しません</li>
+  </ul>
+
+  <h2>端末内に保存する情報</h2>
+  <p>本アプリは次の情報を端末内にのみ保存します。</p>
+  <table>
+    <tr><th>情報</th><th>場所</th><th>用途</th></tr>
+    <tr><td>プリセット（名前・相対パス・コピー先ドライブ・ごみ箱移動の設定・既定パターン）</td><td><code>%APPDATA%\MultiDriveCopy\presets.json</code></td><td>設定の保持</td></tr>
+    <tr><td>検証ログ（コピー元・コピー先のパス、サイズ、SHA-256、結果）</td><td><code>%APPDATA%\MultiDriveCopy\logs\</code></td><td>コピー結果の確認</td></tr>
+  </table>
+  <p>これらの情報は利用者の端末から外へ出ません。アンインストールしても設定とログは残ります。不要な場合は <code>%APPDATA%\MultiDriveCopy</code> を削除してください。</p>
+
+  <h2>ファイルへのアクセス</h2>
+  <p>本アプリは、利用者が「送る」やドラッグ&ドロップで指定したファイル・フォルダと、設定で指定したコピー先に対してのみ読み取り・書き込み・削除（ごみ箱への移動）を行います。</p>
+  <p>「検証してからコピー元をごみ箱へ移動」を有効にしている場合、検証に成功したコピー元を Windows のごみ箱へ移動します。移動したファイルはごみ箱から復元できます。</p>
+
+  <h2>Microsoft Store 版について</h2>
+  <p>Microsoft Store からインストールした場合、Store の仕組み（購入・更新・クラッシュレポートの収集可否）は Microsoft のプライバシーポリシーに従います。本アプリ自体は上記のとおり情報を送信しません。</p>
+
+  <h2>変更</h2>
+  <p>本方針を変更する場合は、本ページとアプリのリリースノートで告知します。</p>
+
+  <h2>問い合わせ</h2>
+  <p><a href="https://github.com/tonbiattack/multi-drive-copy/issues">github.com/tonbiattack/multi-drive-copy/issues</a></p>
+
+  <footer>DriveFlow — 複数ドライブへの一括コピーと SHA-256 検証。</footer>
+</main>
+</body>
+</html>
