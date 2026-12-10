@@ -33,6 +33,26 @@ pub struct Preset {
     /// Move verified sources to the Recycle Bin after a successful copy.
     #[serde(default, skip_serializing_if = "is_false")]
     pub recycle: bool,
+    /// Skip a folder on a drive when `<folder>.zip` already exists there.
+    #[serde(default, skip_serializing_if = "is_false", rename = "skipIfZip")]
+    pub skip_if_zip: bool,
+    /// Move the source to the Recycle Bin even when a drive was satisfied by a
+    /// same-named ZIP. Requires [`Preset::skip_if_zip`].
+    #[serde(default, skip_serializing_if = "is_false", rename = "recycleOnZipSkip")]
+    pub recycle_on_zip_skip: bool,
+}
+
+impl Default for Preset {
+    fn default() -> Self {
+        Preset {
+            name: String::new(),
+            path: String::new(),
+            drives: Vec::new(),
+            recycle: false,
+            skip_if_zip: false,
+            recycle_on_zip_skip: false,
+        }
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -254,12 +274,14 @@ mod tests {
             path: r"Main\AV".into(),
             drives: vec!["E".into(), "F".into(), "G".into()],
             recycle: true,
+            ..Preset::default()
         });
         settings.presets.push(Preset {
             name: "既定 (Backup)".into(),
             path: "Backup".into(),
             drives: vec![],
             recycle: false,
+            ..Preset::default()
         });
         settings.last_selected_preset = "AV".into();
         settings.default_preset = "AV".into();
@@ -322,6 +344,7 @@ mod tests {
             path: String::new(),
             drives: vec![],
             recycle: false,
+            ..Preset::default()
         };
         assert_eq!(preset.drive_letters(), vec!['E', 'F', 'G']);
         assert_eq!(preset.relative_display(), "(ドライブ直下)");
@@ -370,6 +393,7 @@ mod tests {
             path: String::new(),
             drives: vec![],
             recycle: false,
+            ..Preset::default()
         });
         assert_eq!(
             resolve_startup_mode(Some("X"), false, false, 2, &settings),

@@ -42,6 +42,10 @@ pub struct App {
     available: Vec<char>,
     dark: bool,
     recycle: bool,
+    /// Skip folders whose drive already has `<folder>.zip` (preset option).
+    skip_if_zip: bool,
+    /// Move such a source folder to the recycle bin instead of protecting it.
+    recycle_on_zip_skip: bool,
     is_default: bool,
     status: String,
     // Run state.
@@ -50,6 +54,8 @@ pub struct App {
     confirm_open: bool,
     policy: ConflictPolicy,
     recycle_flag: bool,
+    /// Folders skipped because of a same-named ZIP, for the result screen.
+    zip_skips: Vec<engine::ZipSkip>,
     progress: Arc<CopyProgress>,
     worker: Option<std::thread::JoinHandle<WorkerResult>>,
     worker_result: Arc<Mutex<Option<WorkerResult>>>,
@@ -178,6 +184,8 @@ impl App {
             available,
             dark: theme::is_dark(),
             recycle: false,
+            skip_if_zip: false,
+            recycle_on_zip_skip: false,
             is_default: false,
             status: String::new(),
             sources,
@@ -185,6 +193,7 @@ impl App {
             confirm_open: false,
             policy: ConflictPolicy::Skip,
             recycle_flag,
+            zip_skips: Vec::new(),
             progress: Arc::new(CopyProgress::default()),
             worker: None,
             worker_result: Arc::new(Mutex::new(None)),
@@ -224,9 +233,16 @@ impl App {
         let sources = cli::resolve_sources(&self.sources).unwrap_or_else(|_| self.sources.clone());
         match cli::build_run(preset, &sources) {
             Ok((plan, missing)) => {
+                // 名前だけで元データを動かす判断なので、ZIPスキップで移動する
+                // 設定のときは必ず確認する。
+                let moving_on_zip = !plan.zip_skips.is_empty()
+                    && self.recycle_on_zip_skip
+                    && (self.recycle_flag || preset.recycle);
                 let needs_confirm = !plan.conflicts.is_empty()
                     || !plan.zip_conflicts.is_empty()
-                    || !missing.is_empty();
+                    || !missing.is_empty()
+                    || moving_on_zip;
+                self.zip_skips = plan.zip_skips.clone();
                 self.recycle_flag = self.recycle_flag || preset.recycle;
                 self.pending = Some(Pending { plan, missing });
                 self.view = View::Run;
@@ -266,6 +282,10 @@ impl App {
         let recycle = self.recycle_flag;
         let sources = self.sources.clone();
         let result_slot = self.worker_result.clone();
+        let zip_skips = pending.plan.zip_skips.clone();
+        let allow_zip_skip = self.skip_if_zip && self.recycle_on_zip_skip;
+        let all_drives_connected = pending.missing.is_empty();
+        self.zip_skips = zip_skips.clone();
         *result_slot.lock().unwrap() = None;
         self.worker = Some(std::thread::spawn(move || {
             let outcome = engine::execute(&pending.plan, policy, &progress);
@@ -276,9 +296,18 @@ impl App {
                 && !outcome.written.is_empty()
             {
                 let mut verified = verify::verify(&sources, &outcome.written);
+                verified.zip_skips = zip_skips;
                 // 1 クリックで終わらせるため、全件一致していればそのままごみ箱へ移す。
+                // ZIPスキップは名前だけの判断なので、設定で許容されたときだけ動かす。
                 if verified.all_verified() {
-                    verify::move_verified_to_recycle_bin(&mut verified);
+                    verify::recycle(
+                        &mut verified,
+                        verify::RecycleOptions {
+                            allow_zip_skip,
+                            all_drives_connected,
+                        },
+                        &[],
+                    );
                 }
                 verified.log_path = verify::write_log(&verified).ok();
                 report = Some(verified);
@@ -380,6 +409,7 @@ impl App {
         self.pending = None;
         self.confirm_open = false;
         self.report = None;
+        self.zip_skips.clear();
         self.error = None;
         self.started = false;
         self.finished = false;
@@ -398,12 +428,16 @@ impl App {
             self.relative = preset.relative_display();
             self.drives = preset.drive_letters();
             self.recycle = preset.recycle;
+            self.skip_if_zip = preset.skip_if_zip;
+            self.recycle_on_zip_skip = preset.recycle_on_zip_skip;
             self.is_default = self.settings.default_preset == preset.name;
         } else {
             self.name.clear();
             self.relative.clear();
             self.drives = config::DEFAULT_DRIVES.to_vec();
             self.recycle = false;
+            self.skip_if_zip = false;
+            self.recycle_on_zip_skip = false;
             self.is_default = !self.settings.default_preset.is_empty();
         }
     }
@@ -421,6 +455,8 @@ impl App {
                 letters.iter().map(|c| c.to_string()).collect()
             },
             recycle: self.recycle,
+            skip_if_zip: self.skip_if_zip,
+            recycle_on_zip_skip: self.recycle_on_zip_skip,
         }
     }
 
@@ -483,7 +519,7 @@ impl App {
     }
 
     fn draw_confirm(&mut self, ctx: &egui::Context) {
-        let (files, destinations, conflicts, zip_conflicts, missing, total_bytes) = {
+        let (files, destinations, conflicts, zip_conflicts, zip_skips, missing, total_bytes) = {
             let Some(pending) = self.pending.as_ref() else {
                 return;
             };
@@ -493,6 +529,7 @@ impl App {
                 plan.destinations.clone(),
                 plan.conflicts.clone(),
                 plan.zip_conflicts.clone(),
+                plan.zip_skips.clone(),
                 pending.missing.clone(),
                 plan.total_bytes,
             )
@@ -616,6 +653,43 @@ impl App {
                             });
                         });
                     ui.add_space(10.0);
+                }
+                if !zip_skips.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "同名ZIPがあるため {} フォルダをコピーしません",
+                            zip_skips.len()
+                        ))
+                        .font(theme::body(11.0))
+                        .color(theme::warn()),
+                    );
+                    for skip in zip_skips.iter().take(4) {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "    {}（{}）",
+                                shorten(&skip.source.display().to_string(), 60),
+                                skip.zip
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().to_string())
+                                    .unwrap_or_default()
+                            ))
+                            .font(theme::mono(10.5))
+                            .color(theme::muted_fg()),
+                        );
+                    }
+                    if zip_skips.len() > 4 {
+                        theme::muted(ui, format!("ほか {} 件", zip_skips.len() - 4));
+                    }
+                    if self.recycle_on_zip_skip && self.recycle_flag {
+                        theme::muted(
+                            ui,
+                            "この設定では、コピーが成立したフォルダとスキップしたフォルダをまとめてコピー元のごみ箱へ移動します。",
+                        );
+                    } else {
+                        theme::muted(ui, "スキップしたフォルダの元データは保護されます。");
+                    }
+                    ui.add_space(8.0);
                 }
                 if !missing.is_empty() {
                     theme::muted(ui, format!("未接続のため作成しないドライブ: {missing}"));
@@ -898,6 +972,28 @@ impl App {
                             );
                             theme::muted(ui, "検証が全件一致したときだけ移動します。");
                             ui.add_space(8.0);
+                            ui.checkbox(
+                                &mut self.skip_if_zip,
+                                "同名のZIPがあればフォルダのコピーをスキップ",
+                            );
+                            theme::muted(
+                                ui,
+                                "コピー先の同じ場所に ABC.zip（通常ファイル）があると、ABC フォルダをコピーしません。中身が一致するかは確認しません。",
+                            );
+                            let mut move_on_skip =
+                                self.recycle_on_zip_skip && self.skip_if_zip && self.recycle;
+                            ui.add_enabled_ui(self.skip_if_zip && self.recycle, |ui| {
+                                ui.checkbox(
+                                    &mut move_on_skip,
+                                    "ZIPスキップで除外した分もコピー元をごみ箱へ移動",
+                                );
+                            });
+                            self.recycle_on_zip_skip = move_on_skip;
+                            theme::muted(
+                                ui,
+                                "名前だけで判断するため、既定ではスキップした分の元データを保護します。",
+                            );
+                            ui.add_space(8.0);
                             ui.checkbox(&mut self.is_default, "このパターンを既定にする");
                             theme::muted(ui, "「送る」→ ドライブに一括コピー だけで実行できます。");
 
@@ -1091,6 +1187,31 @@ impl App {
                         .font(theme::body(11.5))
                         .color(theme::muted_fg()),
                     );
+                    if !self.zip_skips.is_empty() {
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "同名ZIPのためスキップ: {} フォルダ（コピーしていません）",
+                                self.zip_skips.len()
+                            ))
+                            .font(theme::body(11.0))
+                            .color(theme::warn()),
+                        );
+                        for skip in self.zip_skips.iter().take(4) {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "    {} → {}",
+                                    shorten(&skip.source.display().to_string(), 50),
+                                    shorten(&skip.zip.display().to_string(), 50)
+                                ))
+                                .font(theme::mono(10.5))
+                                .color(theme::muted_fg()),
+                            );
+                        }
+                        if self.zip_skips.len() > 4 {
+                            theme::muted(ui, format!("ほか {} 件", self.zip_skips.len() - 4));
+                        }
+                    }
                     if report.is_none() {
                         ui.add_space(6.0);
                         theme::muted(
@@ -1390,6 +1511,7 @@ fn status_color(status: verify::Status) -> egui::Color32 {
             egui::Color32::from_rgb(190, 40, 40)
         }
         verify::Status::Protected | verify::Status::Changed => egui::Color32::from_rgb(180, 110, 0),
+        verify::Status::ZipSkipped => theme::warn(),
     }
 }
 
@@ -1483,7 +1605,3 @@ pub fn sync_send_to(settings: &Settings) -> anyhow::Result<()> {
     }
     Ok(())
 }
-
-
-
-
