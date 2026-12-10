@@ -4,7 +4,7 @@
     DriveFlow をビルドしてインストールします。
 .DESCRIPTION
     cargo build --release を実行し、mdc.exe / mdcw.exe を
-    %LOCALAPPDATA%\Programs\MultiDriveCopy へ配置します。
+    %LOCALAPPDATA%\Programs\DriveFlow へ配置します。
     その後、「送る」とスタートメニューにショートカットを作成します。
 #>
 [CmdletBinding()]
@@ -15,7 +15,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
-$installDir = Join-Path $env:LOCALAPPDATA 'Programs\MultiDriveCopy'
+$installDir = Join-Path $env:LOCALAPPDATA 'Programs\DriveFlow'
+$legacyDir = Join-Path $env:LOCALAPPDATA 'Programs\MultiDriveCopy'
 $guiPath = Join-Path $installDir 'mdcw.exe'
 $sendTo = Join-Path $env:APPDATA 'Microsoft\Windows\SendTo'
 $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
@@ -45,6 +46,12 @@ foreach ($name in @('mdc.exe', 'mdcw.exe')) {
 
 Get-Process -Name 'mdcw', 'mdc' -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 300
+
+# 2.0 系まで使っていた旧フォルダが残っていれば削除する
+if (Test-Path -LiteralPath $legacyDir) {
+    Remove-Item -LiteralPath $legacyDir -Recurse -Force
+    Write-Host "旧バージョンのフォルダを削除しました: $legacyDir"
+}
 
 New-Item -ItemType Directory -Force -Path $installDir, $sendTo, $startMenu | Out-Null
 foreach ($name in @('mdc.exe', 'mdcw.exe')) {

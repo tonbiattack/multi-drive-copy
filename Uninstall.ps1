@@ -11,7 +11,8 @@ param()
 
 $ErrorActionPreference = 'Stop'
 
-$installDir = Join-Path $env:LOCALAPPDATA 'Programs\MultiDriveCopy'
+$installDir = Join-Path $env:LOCALAPPDATA 'Programs\DriveFlow'
+$legacyDir = Join-Path $env:LOCALAPPDATA 'Programs\MultiDriveCopy'
 $sendTo = Join-Path $env:APPDATA 'Microsoft\Windows\SendTo'
 $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 
@@ -21,6 +22,12 @@ Start-Sleep -Milliseconds 300
 if (Test-Path -LiteralPath $installDir) {
     Remove-Item -LiteralPath $installDir -Recurse -Force
     Write-Host "削除しました: $installDir"
+}
+
+# 旧バージョンのフォルダが残っていれば削除する
+if (Test-Path -LiteralPath $legacyDir) {
+    Remove-Item -LiteralPath $legacyDir -Recurse -Force
+    Write-Host "削除しました: $legacyDir"
 }
 
 $startLink = Join-Path $startMenu 'DriveFlow（設定）.lnk'
