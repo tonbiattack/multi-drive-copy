@@ -39,6 +39,33 @@ pub struct DirJob {
     pub dest: PathBuf,
 }
 
+/// Options that change what the plan contains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PlanOptions {
+    /// Leave out a folder when `<folder>.zip` already exists in that
+    /// destination. The ZIP is treated as an acceptable stand-in; its content is
+    /// never verified, so the skipped source stays protected.
+    pub skip_if_zip: bool,
+}
+
+/// One folder that was left out of a destination because `<folder>.zip` exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZipSkip {
+    /// Source folder that was not copied to this destination.
+    pub source: PathBuf,
+    /// Destination folder that would have been created.
+    pub dest: PathBuf,
+    /// Destination root the decision belongs to.
+    pub root: PathBuf,
+    /// Existing ZIP file that caused the skip.
+    pub zip: PathBuf,
+    /// (size, mtime seconds) of the ZIP when the plan was built.
+    pub zip_stamp: (u64, i64),
+    /// mtime of the source folder when the plan was built, used to notice that
+    /// the data changed before it is moved to the Recycle Bin.
+    pub source_mtime: i64,
+}
+
 /// Everything a run needs to know before copying.
 #[derive(Debug, Clone, Default)]
 pub struct Plan {
@@ -49,6 +76,8 @@ pub struct Plan {
     pub conflicts: Vec<PathBuf>,
     /// Existing same-named ZIP files in the destinations.
     pub zip_conflicts: Vec<PathBuf>,
+    /// Folders left out because a same-named ZIP exists in that destination.
+    pub zip_skips: Vec<ZipSkip>,
     /// Destination directories that do not exist yet.
     pub missing_dirs: Vec<PathBuf>,
     pub total_bytes: u64,
@@ -97,8 +126,38 @@ fn is_zip(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// `<dest>.zip` in the same parent, when it is a regular file. Windows compares
+/// names case-insensitively, so `abc.zip` matches a folder named `ABC`.
+pub fn matching_zip(dest: &Path) -> Option<PathBuf> {
+    let name = dest.file_name()?;
+    let mut zip_name = name.to_os_string();
+    zip_name.push(".zip");
+    let candidate = dest.parent()?.join(zip_name);
+    match std::fs::metadata(long(&candidate)) {
+        Ok(meta) if meta.is_file() => Some(candidate),
+        _ => None,
+    }
+}
+
+fn mtime_secs(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 /// Expand sources into jobs for every destination root.
 pub fn build_plan(sources: &[PathBuf], dest_roots: &[PathBuf]) -> Result<Plan> {
+    build_plan_with(sources, dest_roots, PlanOptions::default())
+}
+
+/// Expand sources into jobs, applying [`PlanOptions`].
+pub fn build_plan_with(
+    sources: &[PathBuf],
+    dest_roots: &[PathBuf],
+    options: PlanOptions,
+) -> Result<Plan> {
     let mut plan = Plan {
         destinations: dest_roots.to_vec(),
         source_count: sources.len(),
@@ -128,7 +187,7 @@ pub fn build_plan(sources: &[PathBuf], dest_roots: &[PathBuf]) -> Result<Plan> {
                 .with_context(|| format!("invalid source: {}", source.display()))?;
             let target = root.join(name);
             if source.is_dir() {
-                record_dir(&mut plan, source, &target, root, true)?;
+                record_dir(&mut plan, source, &target, root, true, options)?;
             } else if source.is_file() {
                 record_file(&mut plan, source, &target, root)?;
             } else {
@@ -141,6 +200,10 @@ pub fn build_plan(sources: &[PathBuf], dest_roots: &[PathBuf]) -> Result<Plan> {
     plan.conflicts.dedup();
     plan.zip_conflicts.sort();
     plan.zip_conflicts.dedup();
+    plan.zip_skips
+        .sort_by(|a, b| (&a.dest, &a.source).cmp(&(&b.dest, &b.source)));
+    plan.zip_skips
+        .dedup_by(|a, b| a.dest == b.dest && a.source == b.source);
     plan.missing_dirs.sort();
     plan.missing_dirs.dedup();
     Ok(plan)
@@ -169,10 +232,38 @@ fn record_file(plan: &mut Plan, source: &Path, dest: &Path, root: &Path) -> Resu
     Ok(())
 }
 
-fn record_dir(plan: &mut Plan, source: &Path, dest: &Path, root: &Path, top: bool) -> Result<()> {
+fn record_dir(
+    plan: &mut Plan,
+    source: &Path,
+    dest: &Path,
+    root: &Path,
+    top: bool,
+    options: PlanOptions,
+) -> Result<()> {
     let meta = std::fs::metadata(long(source))?;
     if meta.file_type().is_symlink() || is_reparse_point(&meta) {
         return Ok(());
+    }
+    // Decide before walking the folder: if the drive already has
+    // `<folder>.zip`, treat the folder as satisfied there and skip the whole
+    // subtree. Content is never compared.
+    if options.skip_if_zip {
+        if let Some(zip) = matching_zip(dest) {
+            let zip_meta = std::fs::metadata(long(&zip)).ok();
+            plan.zip_skips.push(ZipSkip {
+                // Keep the paths readable in the GUI/log (no `\\?\` prefix).
+                source: crate::pathutil::display(source),
+                dest: crate::pathutil::display(dest),
+                root: crate::pathutil::display(root),
+                zip: crate::pathutil::display(&zip),
+                zip_stamp: zip_meta
+                    .as_ref()
+                    .map(|m| (m.len(), mtime_secs(m)))
+                    .unwrap_or((0, 0)),
+                source_mtime: mtime_secs(&meta),
+            });
+            return Ok(());
+        }
     }
     if top && dest.is_file() {
         plan.conflicts.push(dest.to_path_buf());
@@ -204,7 +295,7 @@ fn record_dir(plan: &mut Plan, source: &Path, dest: &Path, root: &Path, top: boo
             Err(_) => continue,
         };
         if child_meta.is_dir() {
-            record_dir(plan, &child, &child_dest, root, false)?;
+            record_dir(plan, &child, &child_dest, root, false, options)?;
         } else if child_meta.is_file() {
             record_file(plan, &child, &child_dest, root)?;
         }
@@ -538,6 +629,117 @@ mod tests {
         std::fs::write(root.join("a.txt"), b"1").unwrap();
         std::fs::write(root.join("a (1).txt"), b"2").unwrap();
         assert_eq!(unique_path(&root.join("a.txt")), root.join("a (2).txt"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn skips_folder_when_zip_exists_only_when_enabled() {
+        let root = sandbox("zipskip");
+        let source = root.join("ABC");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("a.txt"), b"hello").unwrap();
+        let dest = root.join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("ABC.zip"), b"old").unwrap();
+
+        let plan = build_plan_with(
+            &[source.clone()],
+            &[dest.clone()],
+            PlanOptions { skip_if_zip: true },
+        )
+        .unwrap();
+        assert!(plan.files.is_empty());
+        assert!(plan.dirs.is_empty());
+        assert_eq!(plan.zip_skips.len(), 1);
+        assert_eq!(plan.zip_skips[0].source, source);
+        assert_eq!(plan.zip_skips[0].zip, dest.join("ABC.zip"));
+        assert_eq!(plan.total_bytes, 0);
+
+        let plan = build_plan(&[source.clone()], &[dest.clone()]).unwrap();
+        assert_eq!(plan.files.len(), 1);
+        assert!(plan.zip_skips.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn zip_skip_requires_a_regular_file() {
+        let root = sandbox("zipdir");
+        let source = root.join("ABC");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("a.txt"), b"x").unwrap();
+        let dest = root.join("dest");
+        // A directory named ABC.zip is not an acceptable stand-in.
+        std::fs::create_dir_all(dest.join("ABC.zip")).unwrap();
+
+        let plan = build_plan_with(&[source], &[dest], PlanOptions { skip_if_zip: true }).unwrap();
+        assert!(plan.zip_skips.is_empty());
+        assert_eq!(plan.files.len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn zip_skip_is_decided_per_drive() {
+        let root = sandbox("zipperdrive");
+        let source = root.join("ABC");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("a.txt"), b"x").unwrap();
+        let with_zip = root.join("d1");
+        let without_zip = root.join("d2");
+        std::fs::create_dir_all(&with_zip).unwrap();
+        std::fs::create_dir_all(&without_zip).unwrap();
+        std::fs::write(with_zip.join("ABC.zip"), b"z").unwrap();
+
+        let plan = build_plan_with(
+            &[source],
+            &[with_zip, without_zip.clone()],
+            PlanOptions { skip_if_zip: true },
+        )
+        .unwrap();
+        assert_eq!(plan.zip_skips.len(), 1);
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].dest, without_zip.join("ABC").join("a.txt"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn zip_skip_applies_to_nested_folders_and_ignores_case() {
+        let root = sandbox("zipnested");
+        let source = root.join("Root");
+        std::fs::create_dir_all(source.join("Sub")).unwrap();
+        std::fs::write(source.join("keep.txt"), b"k").unwrap();
+        std::fs::write(source.join("Sub").join("drop.txt"), b"d").unwrap();
+        let dest = root.join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("root.zip"), b"z").unwrap(); // Root itself
+        std::fs::create_dir_all(dest.join("Root")).unwrap();
+        std::fs::write(dest.join("Root").join("sub.ZIP"), b"z").unwrap(); // nested, other case
+
+        let plan = build_plan_with(
+            &[source.clone()],
+            &[dest.clone()],
+            PlanOptions { skip_if_zip: true },
+        )
+        .unwrap();
+        // Root is skipped before its children are walked.
+        assert_eq!(plan.zip_skips.len(), 1);
+        assert_eq!(plan.zip_skips[0].source, source);
+        assert!(plan.files.is_empty());
+
+        // Without the outer zip, the nested folder is skipped instead.
+        std::fs::remove_file(dest.join("root.zip")).unwrap();
+        let plan = build_plan_with(
+            &[source.clone()],
+            &[dest.clone()],
+            PlanOptions { skip_if_zip: true },
+        )
+        .unwrap();
+        assert_eq!(plan.zip_skips.len(), 1);
+        assert_eq!(plan.zip_skips[0].source, source.join("Sub"));
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(
+            crate::pathutil::display(&plan.files[0].dest),
+            dest.join("Root").join("keep.txt")
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

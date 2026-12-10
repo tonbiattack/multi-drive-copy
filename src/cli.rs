@@ -126,7 +126,19 @@ pub fn run_headless(
         );
     }
     let roots = engine::destination_roots(&available, &preset.path)?;
-    let plan = engine::build_plan(&sources, &roots)?;
+    let plan = engine::build_plan_with(
+        &sources,
+        &roots,
+        engine::PlanOptions {
+            skip_if_zip: preset.skip_if_zip,
+        },
+    )?;
+    if !plan.zip_skips.is_empty() {
+        eprintln!(
+            "同名ZIPがあるためスキップ: {} フォルダ",
+            plan.zip_skips.len()
+        );
+    }
     let policy = cli.conflict.unwrap_or(ConflictPolicy::Skip);
     if !plan.conflicts.is_empty() && policy == ConflictPolicy::Cancel {
         bail!("コピー先に既存のファイルがあります");
@@ -166,6 +178,7 @@ pub fn run_headless(
     }
     let verify_started = std::time::Instant::now();
     let mut report = verify::verify(&sources, &outcome.written);
+    report.zip_skips = plan.zip_skips.clone();
     if profile {
         eprintln!("[profile] verify {:?}", verify_started.elapsed());
     }
@@ -178,7 +191,18 @@ pub fn run_headless(
         );
     }
     let recycle_started = std::time::Instant::now();
-    verify::move_verified_to_recycle_bin(&mut report);
+    verify::recycle(
+        &mut report,
+        verify::RecycleOptions {
+            allow_zip_skip: preset.skip_if_zip && preset.recycle_on_zip_skip,
+            all_drives_connected: missing.is_empty(),
+        },
+        &outcome
+            .failed
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>(),
+    );
     if profile {
         eprintln!("[profile] recycle {:?}", recycle_started.elapsed());
     }
@@ -214,7 +238,13 @@ pub fn build_run(preset: &Preset, sources: &[PathBuf]) -> Result<(engine::Plan, 
         );
     }
     let roots = engine::destination_roots(&available, &preset.path)?;
-    let plan = engine::build_plan(sources, &roots)?;
+    let plan = engine::build_plan_with(
+        sources,
+        &roots,
+        engine::PlanOptions {
+            skip_if_zip: preset.skip_if_zip,
+        },
+    )?;
     Ok((plan, missing.iter().collect()))
 }
 

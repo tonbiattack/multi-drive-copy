@@ -18,6 +18,8 @@ pub enum Status {
     Changed,
     Moved,
     MoveFailed,
+    /// The drive was satisfied by a same-named ZIP; the source stays put.
+    ZipSkipped,
 }
 
 impl Status {
@@ -29,6 +31,7 @@ impl Status {
             Status::Changed => "変更",
             Status::Moved => "移動済み",
             Status::MoveFailed => "移動失敗",
+            Status::ZipSkipped => "ZIPスキップ",
         }
     }
 }
@@ -62,6 +65,9 @@ pub struct FolderResult {
 pub struct VerificationReport {
     pub files: Vec<FileResult>,
     pub folders: Vec<FolderResult>,
+    /// Folders that were left out because the destination already had
+    /// `<folder>.zip` (from [`crate::engine::Plan::zip_skips`]).
+    pub zip_skips: Vec<crate::engine::ZipSkip>,
     pub log_path: Option<PathBuf>,
     /// Files that verified successfully before any recycle move.
     pub verified_total: usize,
@@ -95,10 +101,21 @@ impl VerificationReport {
             .sum()
     }
     pub fn all_verified(&self) -> bool {
-        self.files
-            .iter()
-            .all(|f| matches!(f.status, Status::Verified | Status::Moved))
-            && self.folders.iter().all(|f| f.status == Status::Verified)
+        self.files.iter().all(|f| {
+            matches!(
+                f.status,
+                Status::Verified | Status::Moved | Status::ZipSkipped
+            )
+        }) && self.folders.iter().all(|f| {
+            matches!(
+                f.status,
+                Status::Verified | Status::Moved | Status::ZipSkipped
+            )
+        })
+    }
+    /// Files protected because their drive is satisfied by a same-named ZIP.
+    pub fn zip_skipped_files(&self) -> usize {
+        self.count(Status::ZipSkipped)
     }
 }
 
@@ -304,6 +321,7 @@ pub fn verify(sources: &[PathBuf], written: &[(PathBuf, PathBuf)]) -> Verificati
     VerificationReport {
         files,
         folders,
+        zip_skips: Vec::new(),
         log_path: None,
         verified_total,
     }
@@ -352,6 +370,19 @@ pub fn render_log(report: &VerificationReport) -> String {
         "移動可能サイズ: {}",
         format_size(report.movable_bytes())
     );
+    if !report.zip_skips.is_empty() {
+        let _ = writeln!(
+            out,
+            "同名ZIPによるスキップ: {} フォルダ",
+            report.zip_skips.len()
+        );
+        out.push_str("\n===== 同名ZIPによるスキップ =====\n");
+        for skip in &report.zip_skips {
+            let _ = writeln!(out, "{}", skip.source.display());
+            let _ = writeln!(out, "  ZIP: {}", skip.zip.display());
+            let _ = writeln!(out, "  コピー先: {}", skip.dest.display());
+        }
+    }
     out.push_str("\n===== ファイル =====\n");
     for file in &report.files {
         let _ = writeln!(
@@ -407,11 +438,155 @@ pub fn write_log(report: &VerificationReport) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// How much trust the caller places in same-named ZIP stand-ins.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RecycleOptions {
+    /// The preset allows moving a source whose drive was satisfied by a ZIP.
+    pub allow_zip_skip: bool,
+    /// Every drive named by the preset was attached during this run.
+    pub all_drives_connected: bool,
+}
+
+fn folder_mtime(path: &Path) -> i64 {
+    std::fs::metadata(long(path))
+        .map(|meta| mtime_secs(&meta))
+        .unwrap_or(0)
+}
+
 /// Re-check a result right before moving it and then send it to the recycle
 /// bin. Destinations that changed since verification are reported as Changed.
-pub fn move_verified_to_recycle_bin(report: &mut VerificationReport) {
+///
+/// Folders skipped because the destination already had `<folder>.zip` are
+/// protected unless [`RecycleOptions::allow_zip_skip`] is set; when it is set,
+/// the whole folder is moved once, and only if every drive either verified the
+/// normal copy or still has its ZIP. Nothing is ever deleted permanently.
+pub fn recycle(
+    report: &mut VerificationReport,
+    options: RecycleOptions,
+    failed_sources: &[PathBuf],
+) {
+    let skips = report.zip_skips.clone();
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for skip in &skips {
+        if !candidates.contains(&skip.source) {
+            candidates.push(skip.source.clone());
+        }
+    }
+    candidates.sort_by_key(|path| path.components().count());
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for candidate in candidates {
+        if roots
+            .iter()
+            .any(|root| candidate != *root && candidate.starts_with(root))
+        {
+            continue;
+        }
+        roots.push(candidate);
+    }
+
+    let mut protected: Vec<PathBuf> = Vec::new();
+    for dir in &roots {
+        let mut movable = options.allow_zip_skip;
+        let mut reason = String::new();
+        if !movable {
+            reason = "同名ZIPによるスキップのため保護しました（ごみ箱移動は無効）".to_string();
+        }
+        if movable && !options.all_drives_connected {
+            movable = false;
+            reason = "未接続のドライブがあるため保護しました".to_string();
+        }
+        if movable && failed_sources.iter().any(|path| path.starts_with(dir)) {
+            movable = false;
+            reason = "コピーに失敗したファイルがあるため保護しました".to_string();
+        }
+        if movable {
+            for skip in skips.iter().filter(|skip| skip.source == *dir) {
+                match std::fs::metadata(long(&skip.zip)) {
+                    Ok(meta) if meta.is_file() => {}
+                    _ => {
+                        movable = false;
+                        reason = format!(
+                            "同名ZIPが見つからないため保護しました: {}",
+                            skip.zip.display()
+                        );
+                    }
+                }
+            }
+        }
+        if movable {
+            let expected = skips
+                .iter()
+                .find(|skip| skip.source == *dir)
+                .map(|skip| skip.source_mtime)
+                .unwrap_or(0);
+            if folder_mtime(dir) != expected {
+                movable = false;
+                reason = "コピー元が変更されたため保護しました".to_string();
+            }
+        }
+        if movable
+            && report
+                .files
+                .iter()
+                .any(|file| file.source.starts_with(dir) && file.status != Status::Verified)
+        {
+            movable = false;
+            reason = "検証できていないファイルがあるため保護しました".to_string();
+        }
+
+        let status = if movable {
+            match crate::recycle::move_to_recycle_bin(dir) {
+                Ok(()) => {
+                    for file in report
+                        .files
+                        .iter_mut()
+                        .filter(|file| file.source.starts_with(dir))
+                    {
+                        file.status = Status::Moved;
+                        file.actions.push("フォルダごとごみ箱へ移動".to_string());
+                    }
+                    Status::Moved
+                }
+                Err(error) => {
+                    movable = false;
+                    reason = format!("ごみ箱へ移動できません: {error}");
+                    Status::MoveFailed
+                }
+            }
+        } else {
+            Status::ZipSkipped
+        };
+
+        if movable || status != Status::Moved {
+            protected.push(dir.clone());
+            for file in report
+                .files
+                .iter_mut()
+                .filter(|file| file.source.starts_with(dir) && file.status == Status::Verified)
+            {
+                file.status = Status::ZipSkipped;
+                file.reason = reason.clone();
+            }
+        }
+
+        match report.folders.iter_mut().find(|entry| entry.source == *dir) {
+            Some(entry) => {
+                entry.status = status;
+                entry.reason = reason;
+            }
+            None => report.folders.push(FolderResult {
+                source: dir.clone(),
+                status,
+                reason,
+            }),
+        }
+    }
+
     for result in report.files.iter_mut() {
         if result.status != Status::Verified {
+            continue;
+        }
+        if protected.iter().any(|dir| result.source.starts_with(dir)) {
             continue;
         }
         // Size + modification time were recorded right after hashing, so this
@@ -428,9 +603,7 @@ pub fn move_verified_to_recycle_bin(report: &mut VerificationReport) {
                     }
                     std::fs::metadata(long(dest))
                         .map(|meta| {
-                            meta.is_file()
-                                && meta.len() == *len
-                                && mtime_secs(&meta) == *mtime
+                            meta.is_file() && meta.len() == *len && mtime_secs(&meta) == *mtime
                         })
                         .unwrap_or(false)
                 });
@@ -456,6 +629,11 @@ pub fn move_verified_to_recycle_bin(report: &mut VerificationReport) {
             }
         }
     }
+}
+
+/// Move verified files without any ZIP-skip trust (the 2.x behaviour).
+pub fn move_verified_to_recycle_bin(report: &mut VerificationReport) {
+    recycle(report, RecycleOptions::default(), &[]);
 }
 /// Keep `Plan` referenced so the module compiles before the GUI links it.
 #[allow(dead_code)]
@@ -529,6 +707,105 @@ mod tests {
         let report = verify(&[folder.clone()], &[(source, dest_file)]);
         assert_eq!(report.folders.len(), 1);
         assert_eq!(report.folders[0].status, Status::Verified);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Build a plan where `ABC/` is skipped because `dest/ABC.zip` exists.
+    fn zip_skip_plan(root: &Path) -> (PathBuf, PathBuf, crate::engine::Plan) {
+        let folder = root.join("src").join("ABC");
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        std::fs::write(folder.join("x.txt"), b"x").unwrap();
+        let dest_root = root.join("dest");
+        std::fs::create_dir_all(&dest_root).unwrap();
+        std::fs::write(dest_root.join("ABC.zip"), b"zip").unwrap();
+        let plan = crate::engine::build_plan_with(
+            std::slice::from_ref(&folder),
+            std::slice::from_ref(&dest_root),
+            crate::engine::PlanOptions { skip_if_zip: true },
+        )
+        .unwrap();
+        assert_eq!(plan.zip_skips.len(), 1);
+        assert!(plan.files.is_empty());
+        (folder, dest_root.join("ABC.zip"), plan)
+    }
+
+    #[test]
+    fn zip_skip_protects_source_by_default() {
+        let root = sandbox("zip-protect");
+        let (folder, _, plan) = zip_skip_plan(&root);
+        let mut report = VerificationReport {
+            zip_skips: plan.zip_skips.clone(),
+            ..VerificationReport::default()
+        };
+        recycle(&mut report, RecycleOptions::default(), &[]);
+        assert!(folder.exists(), "既定ではコピー元を保護する");
+        assert_eq!(report.folders[0].status, Status::ZipSkipped);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn zip_skip_moves_source_when_allowed() {
+        let root = sandbox("zip-move");
+        let (folder, _, plan) = zip_skip_plan(&root);
+        let mut report = VerificationReport {
+            zip_skips: plan.zip_skips.clone(),
+            ..VerificationReport::default()
+        };
+        recycle(
+            &mut report,
+            RecycleOptions {
+                allow_zip_skip: true,
+                all_drives_connected: true,
+            },
+            &[],
+        );
+        assert!(!folder.exists(), "明示的に許可したときだけ移動する");
+        assert_eq!(report.folders[0].status, Status::Moved);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn zip_skip_is_protected_when_zip_disappeared() {
+        let root = sandbox("zip-gone");
+        let (folder, zip, plan) = zip_skip_plan(&root);
+        std::fs::remove_file(&zip).unwrap();
+        let mut report = VerificationReport {
+            zip_skips: plan.zip_skips.clone(),
+            ..VerificationReport::default()
+        };
+        recycle(
+            &mut report,
+            RecycleOptions {
+                allow_zip_skip: true,
+                all_drives_connected: true,
+            },
+            &[],
+        );
+        assert!(folder.exists());
+        assert_eq!(report.folders[0].status, Status::ZipSkipped);
+        assert!(report.folders[0].reason.contains("同名ZIPが見つからない"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn zip_skip_is_protected_when_a_drive_was_missing() {
+        let root = sandbox("zip-offline");
+        let (folder, _, plan) = zip_skip_plan(&root);
+        let mut report = VerificationReport {
+            zip_skips: plan.zip_skips.clone(),
+            ..VerificationReport::default()
+        };
+        recycle(
+            &mut report,
+            RecycleOptions {
+                allow_zip_skip: true,
+                all_drives_connected: false,
+            },
+            &[],
+        );
+        assert!(folder.exists());
+        assert_eq!(report.folders[0].status, Status::ZipSkipped);
+        assert!(report.folders[0].reason.contains("未接続"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }
