@@ -130,13 +130,13 @@ pub fn run_headless(
         &sources,
         &roots,
         engine::PlanOptions {
-            skip_if_zip: preset.skip_if_zip,
+            skip_if_exists: preset.skip_if_exists,
         },
     )?;
-    if !plan.zip_skips.is_empty() {
+    if !plan.skips.is_empty() {
         eprintln!(
-            "同名ZIPがあるためスキップ: {} フォルダ",
-            plan.zip_skips.len()
+            "既存のフォルダ／ZIPがあるためスキップ: {} フォルダ",
+            plan.skips.len()
         );
     }
     let policy = cli.conflict.unwrap_or(ConflictPolicy::Skip);
@@ -178,7 +178,7 @@ pub fn run_headless(
     }
     let verify_started = std::time::Instant::now();
     let mut report = verify::verify(&sources, &outcome.written);
-    report.zip_skips = plan.zip_skips.clone();
+    report.skips = plan.skips.clone();
     if profile {
         eprintln!("[profile] verify {:?}", verify_started.elapsed());
     }
@@ -194,7 +194,7 @@ pub fn run_headless(
     verify::recycle(
         &mut report,
         verify::RecycleOptions {
-            allow_zip_skip: preset.skip_if_zip && preset.recycle_on_zip_skip,
+            allow_skip: preset.skip_if_exists && preset.recycle_on_skip,
             all_drives_connected: missing.is_empty(),
         },
         &outcome
@@ -242,7 +242,7 @@ pub fn build_run(preset: &Preset, sources: &[PathBuf]) -> Result<(engine::Plan, 
         sources,
         &roots,
         engine::PlanOptions {
-            skip_if_zip: preset.skip_if_zip,
+            skip_if_exists: preset.skip_if_exists,
         },
     )?;
     Ok((plan, missing.iter().collect()))

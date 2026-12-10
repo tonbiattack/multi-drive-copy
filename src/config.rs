@@ -33,13 +33,24 @@ pub struct Preset {
     /// Move verified sources to the Recycle Bin after a successful copy.
     #[serde(default, skip_serializing_if = "is_false")]
     pub recycle: bool,
-    /// Skip a folder on a drive when `<folder>.zip` already exists there.
-    #[serde(default, skip_serializing_if = "is_false", rename = "skipIfZip")]
-    pub skip_if_zip: bool,
-    /// Move the source to the Recycle Bin even when a drive was satisfied by a
-    /// same-named ZIP. Requires [`Preset::skip_if_zip`].
-    #[serde(default, skip_serializing_if = "is_false", rename = "recycleOnZipSkip")]
-    pub recycle_on_zip_skip: bool,
+    /// Skip a folder on a drive when the destination already has a same-named
+    /// folder or ZIP file.
+    #[serde(
+        default,
+        skip_serializing_if = "is_false",
+        rename = "skipIfExists",
+        alias = "skipIfZip"
+    )]
+    pub skip_if_exists: bool,
+    /// Move the source to the Recycle Bin even when a drive was satisfied by an
+    /// existing folder or ZIP. Requires [`Preset::skip_if_exists`].
+    #[serde(
+        default,
+        skip_serializing_if = "is_false",
+        rename = "recycleOnSkip",
+        alias = "recycleOnZipSkip"
+    )]
+    pub recycle_on_skip: bool,
 }
 
 impl Default for Preset {
@@ -49,8 +60,8 @@ impl Default for Preset {
             path: String::new(),
             drives: Vec::new(),
             recycle: false,
-            skip_if_zip: false,
-            recycle_on_zip_skip: false,
+            skip_if_exists: false,
+            recycle_on_skip: false,
         }
     }
 }
