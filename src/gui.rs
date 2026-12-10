@@ -233,15 +233,11 @@ impl App {
         let sources = cli::resolve_sources(&self.sources).unwrap_or_else(|_| self.sources.clone());
         match cli::build_run(preset, &sources) {
             Ok((plan, missing)) => {
-                // 名前だけで元データを動かす判断なので、既存フォルダ／ZIPのスキップで移動する
-                // 設定のときは必ず確認する。
-                let moving_on_skip = !plan.skips.is_empty()
-                    && self.recycle_on_skip
-                    && (self.recycle_flag || preset.recycle);
+                // 内容が同一であることを確認してから移動するため、スキップの
+                // 移動では確認ダイアログを出さない。
                 let needs_confirm = !plan.conflicts.is_empty()
                     || !plan.zip_conflicts.is_empty()
-                    || !missing.is_empty()
-                    || moving_on_skip;
+                    || !missing.is_empty();
                 self.skips = plan.skips.clone();
                 self.recycle_flag = self.recycle_flag || preset.recycle;
                 self.pending = Some(Pending { plan, missing });
@@ -298,7 +294,7 @@ impl App {
                 let mut verified = verify::verify(&sources, &outcome.written);
                 verified.skips = skips;
                 // 1 クリックで終わらせるため、全件一致していればそのままごみ箱へ移す。
-                // スキップは名前だけの判断なので、設定で許容されたときだけ動かす。
+                // スキップは名前だけの判断なので、内容の一致まで確認できたときだけ動かす。
                 if verified.all_verified() {
                     verify::recycle(
                         &mut verified,
@@ -684,10 +680,10 @@ impl App {
                     if self.recycle_on_skip && self.recycle_flag {
                         theme::muted(
                             ui,
-                            "この設定では、コピーが成立したフォルダとスキップしたフォルダをまとめてコピー元のごみ箱へ移動します。",
+                            "この設定では、コピーが成立したフォルダと、既存の中身が同一だと確認できたスキップ分をまとめてコピー元のごみ箱へ移動します。",
                         );
                     } else {
-                        theme::muted(ui, "スキップしたフォルダの元データは保護されます。");
+                        theme::muted(ui, "スキップしたフォルダの元データは内容を問わず保護されます。");
                     }
                     ui.add_space(8.0);
                 }
@@ -985,13 +981,13 @@ impl App {
                             ui.add_enabled_ui(self.skip_if_exists && self.recycle, |ui| {
                                 ui.checkbox(
                                     &mut move_on_skip,
-                                    "既存のフォルダ／ZIPでスキップした分もコピー元をごみ箱へ移動",
+                                    "既存と内容が同一ならスキップした分もコピー元をごみ箱へ移動",
                                 );
                             });
                             self.recycle_on_skip = move_on_skip;
                             theme::muted(
                                 ui,
-                                "名前だけで判断するため、既定ではスキップした分の元データを保護します。",
+                                "名前だけで判断するため、中身が同一と確認できた分だけ移動します。確認できない場合は保護します。",
                             );
                             ui.add_space(8.0);
                             ui.checkbox(&mut self.is_default, "このパターンを既定にする");

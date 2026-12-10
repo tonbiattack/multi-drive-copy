@@ -21,14 +21,17 @@ const BUFFER: usize = 1 << 20;
 pub fn sha256_file(path: &Path) -> Result<FileHash> {
     let p = long(path);
     let file = File::open(&p).with_context(|| format!("open {}", p.display()))?;
-    let mut reader = BufReader::with_capacity(BUFFER, file);
+    sha256_reader(BufReader::with_capacity(BUFFER, file))
+}
+
+/// Hash anything readable with the same buffer size as [`sha256_file`]. Used
+/// when comparing a folder with the entries of a ZIP file.
+pub fn sha256_reader<R: Read>(mut reader: R) -> Result<FileHash> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; BUFFER];
     let mut total: u64 = 0;
     loop {
-        let n = reader
-            .read(&mut buf)
-            .with_context(|| format!("read {}", p.display()))?;
+        let n = reader.read(&mut buf).context("read while hashing")?;
         if n == 0 {
             break;
         }

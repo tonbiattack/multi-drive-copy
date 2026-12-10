@@ -8,6 +8,7 @@ pub mod cli;
 pub mod config;
 pub mod drives;
 pub mod engine;
+pub mod equal;
 pub mod gui;
 pub mod hash;
 pub mod pathutil;
