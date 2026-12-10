@@ -525,6 +525,32 @@ pub fn recycle(
                 }
             }
         }
+        // The skip decision is name-only. Before moving anything, prove that the
+        // existing folder or ZIP holds exactly the same tree as the source.
+        if movable {
+            for skip in skips.iter().filter(|skip| skip.source == *dir) {
+                match crate::equal::same_content(skip) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        movable = false;
+                        reason = format!(
+                            "既存の{}の内容が一致しないため保護しました: {}",
+                            skip.kind.label(),
+                            skip.evidence.display()
+                        );
+                        break;
+                    }
+                    Err(error) => {
+                        movable = false;
+                        reason = format!(
+                            "既存の{}と比較できないため保護しました: {error}",
+                            skip.kind.label()
+                        );
+                        break;
+                    }
+                }
+            }
+        }
         if movable {
             let expected = skips
                 .iter()
@@ -557,6 +583,7 @@ pub fn recycle(
                         file.status = Status::Moved;
                         file.actions.push("フォルダごとごみ箱へ移動".to_string());
                     }
+                    reason = "既存と同一の内容を確認して移動しました".to_string();
                     Status::Moved
                 }
                 Err(error) => {
@@ -722,14 +749,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Build a plan where `ABC/` is skipped because `dest/ABC.zip` exists.
+    fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let options: zip::write::SimpleFileOptions = Default::default();
+        for (name, bytes) in entries {
+            writer.start_file(*name, options).unwrap();
+            std::io::Write::write_all(&mut writer, bytes).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    /// Build a plan where `ABC/` is skipped because `dest/ABC.zip` exists and
+    /// holds the same content as the source folder.
     fn skip_existing_plan(root: &Path) -> (PathBuf, PathBuf, crate::engine::Plan) {
         let folder = root.join("src").join("ABC");
-        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("x.txt"), b"x").unwrap();
         let dest_root = root.join("dest");
         std::fs::create_dir_all(&dest_root).unwrap();
-        std::fs::write(dest_root.join("ABC.zip"), b"zip").unwrap();
+        write_zip(&dest_root.join("ABC.zip"), &[("ABC/x.txt", b"x")]);
         let plan = crate::engine::build_plan_with(
             std::slice::from_ref(&folder),
             std::slice::from_ref(&dest_root),
@@ -741,6 +780,27 @@ mod tests {
         assert_eq!(plan.skips.len(), 1);
         assert!(plan.files.is_empty());
         (folder, dest_root.join("ABC.zip"), plan)
+    }
+
+    /// Same, but the evidence is an existing folder instead of a ZIP.
+    fn skip_existing_folder_plan(root: &Path) -> (PathBuf, PathBuf, crate::engine::Plan) {
+        let folder = root.join("src").join("ABC");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("x.txt"), b"x").unwrap();
+        let dest_root = root.join("dest");
+        std::fs::create_dir_all(dest_root.join("ABC")).unwrap();
+        std::fs::write(dest_root.join("ABC").join("x.txt"), b"x").unwrap();
+        let plan = crate::engine::build_plan_with(
+            std::slice::from_ref(&folder),
+            std::slice::from_ref(&dest_root),
+            crate::engine::PlanOptions {
+                skip_if_exists: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.skips.len(), 1);
+        assert!(plan.files.is_empty());
+        (folder, dest_root.join("ABC"), plan)
     }
 
     #[test]
@@ -758,7 +818,7 @@ mod tests {
     }
 
     #[test]
-    fn skip_existing_moves_source_when_allowed() {
+    fn skip_existing_moves_source_when_allowed_and_identical() {
         let root = sandbox("zip-move");
         let (folder, _, plan) = skip_existing_plan(&root);
         let mut report = VerificationReport {
@@ -773,8 +833,75 @@ mod tests {
             },
             &[],
         );
-        assert!(!folder.exists(), "明示的に許可したときだけ移動する");
+        assert!(!folder.exists(), "内容が同一なら許可時に移動する");
         assert_eq!(report.folders[0].status, Status::Moved);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn skip_existing_is_protected_when_content_differs() {
+        let root = sandbox("zip-differs");
+        let (folder, zip, plan) = skip_existing_plan(&root);
+        // The ZIP is replaced by one with different bytes for the same entry.
+        write_zip(&zip, &[("ABC/x.txt", b"different")]);
+        let mut report = VerificationReport {
+            skips: plan.skips.clone(),
+            ..VerificationReport::default()
+        };
+        recycle(
+            &mut report,
+            RecycleOptions {
+                allow_skip: true,
+                all_drives_connected: true,
+            },
+            &[],
+        );
+        assert!(folder.exists());
+        assert_eq!(report.folders[0].status, Status::ExistingSkipped);
+        assert!(report.folders[0].reason.contains("内容が一致しない"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn skip_existing_folder_moves_when_identical() {
+        let root = sandbox("folder-move");
+        let (folder, _, plan) = skip_existing_folder_plan(&root);
+        let mut report = VerificationReport {
+            skips: plan.skips.clone(),
+            ..VerificationReport::default()
+        };
+        recycle(
+            &mut report,
+            RecycleOptions {
+                allow_skip: true,
+                all_drives_connected: true,
+            },
+            &[],
+        );
+        assert!(!folder.exists());
+        assert_eq!(report.folders[0].status, Status::Moved);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn skip_existing_folder_is_protected_when_content_differs() {
+        let root = sandbox("folder-diff");
+        let (folder, evidence, plan) = skip_existing_folder_plan(&root);
+        std::fs::write(evidence.join("x.txt"), b"changed").unwrap();
+        let mut report = VerificationReport {
+            skips: plan.skips.clone(),
+            ..VerificationReport::default()
+        };
+        recycle(
+            &mut report,
+            RecycleOptions {
+                allow_skip: true,
+                all_drives_connected: true,
+            },
+            &[],
+        );
+        assert!(folder.exists());
+        assert!(report.folders[0].reason.contains("内容が一致しない"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
