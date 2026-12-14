@@ -57,3 +57,38 @@ jobs:
             }
           }
           if ($failed) { exit 1 }
+
+  spec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java (Apalache)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Quint
+        run: npm install -g @informalsystems/quint@0.35.0
+
+      - name: Typecheck models
+        run: |
+          quint typecheck specs/copy_safety.qnt
+          quint typecheck specs/copy_safety_strict.qnt
+
+      - name: Simulate
+        run: |
+          quint run specs/copy_safety_strict.qnt --max-steps 24 --max-samples 1000 --invariant moveJustified
+          quint run specs/copy_safety_strict.qnt --max-steps 24 --max-samples 1000 --witnesses movedOnce
+
+      - name: Model-check (bounded)
+        run: |
+          quint verify specs/copy_safety_strict.qnt --max-steps 12 --invariant "moveJustified,moveRequiresIdentity,moveRequiresNoUnclassifiedSkip,moveRequiresNoFailure,moveRequiresAllConnected,moveRequiresVerifiedNotChanged,moveRequiresNotCanceled"
