@@ -229,6 +229,19 @@ PowerShell の `-WindowStyle`・`-ExecutionPolicy`・`-File`・`-NoProfile`・`-
 小さいファイルのコピーはデバイス側の速度に律速されます。SHA-256 の照合は並列化しているため、
 `Get-FileHash` を 1 件ずつ呼ぶより大幅に速くなります。
 
+## 形式検証
+
+ごみ箱へ移してよいかの判断は Quint でモデル化し、不変条件を検査しています。
+
+- モデル: `specs/copy_safety.qnt`（strict と 4 つの違反モデル）
+- 不変条件: 全ドライブが検証済みか内容一致のスキップであること、未接続・失敗・
+  検証後の変更・キャンセルがないこと
+- 結果と探索範囲、反例に対応する回帰テスト: [docs/verification.md](docs/verification.md)
+
+```powershell
+quint run specs/copy_safety_strict.qnt --max-steps 24 --invariant moveJustified
+quint verify specs/copy_safety_strict.qnt --max-steps 12 --invariant "moveJustified,moveRequiresIdentity"
+```
 ## 1.x からの移行
 
 設定ファイルの場所と `presets.json` の形式は 1.x と同じです。そのまま引き継げます。

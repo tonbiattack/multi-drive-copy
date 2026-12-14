@@ -5,3 +5,7 @@
 # Command Code CLI のローカル状態
 /.commandcode/
 dist/
+
+# Quint/Apalache artifacts
+_apalache-out/
+.agents/

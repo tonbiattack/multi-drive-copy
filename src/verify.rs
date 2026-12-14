@@ -949,4 +949,112 @@ mod tests {
         assert!(report.folders[0].reason.contains("未接続"));
         let _ = std::fs::remove_dir_all(&root);
     }
+    /// Mirrors the Quint model's `moveRequiresNoFailure`: a failed copy anywhere
+    /// under the skipped folder blocks the recycle move.
+    #[test]
+    fn skip_existing_is_protected_when_a_copy_failed() {
+        let root = sandbox("zip-copy-failed");
+        let (folder, _, plan) = skip_existing_plan(&root);
+        let failed = folder.join("partial.txt");
+        let mut report = VerificationReport {
+            skips: plan.skips.clone(),
+            ..VerificationReport::default()
+        };
+        recycle(
+            &mut report,
+            RecycleOptions {
+                allow_skip: true,
+                all_drives_connected: true,
+            },
+            &[failed],
+        );
+        assert!(folder.exists());
+        assert_eq!(report.folders[0].status, Status::ExistingSkipped);
+        assert!(report.folders[0].reason.contains("コピーに失敗"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Mirrors the Quint model's `moveJustified`: every destination must hold an
+    /// identical copy, so one differing drive keeps the whole folder protected.
+    #[test]
+    fn skip_existing_is_protected_when_one_drive_differs() {
+        let root = sandbox("zip-two-drives");
+        let folder = root.join("src").join("ABC");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("x.txt"), b"x").unwrap();
+        let dest_a = root.join("dest-a");
+        let dest_b = root.join("dest-b");
+        std::fs::create_dir_all(&dest_a).unwrap();
+        std::fs::create_dir_all(&dest_b).unwrap();
+        write_zip(&dest_a.join("ABC.zip"), &[("ABC/x.txt", b"x")]);
+        write_zip(&dest_b.join("ABC.zip"), &[("ABC/x.txt", b"different")]);
+        let plan = crate::engine::build_plan_with(
+            std::slice::from_ref(&folder),
+            &[dest_a, dest_b],
+            crate::engine::PlanOptions {
+                skip_if_exists: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.skips.len(), 2);
+        let mut report = VerificationReport {
+            skips: plan.skips.clone(),
+            ..VerificationReport::default()
+        };
+        recycle(
+            &mut report,
+            RecycleOptions {
+                allow_skip: true,
+                all_drives_connected: true,
+            },
+            &[],
+        );
+        assert!(folder.exists(), "1 ドライブでも内容が違えば移動しない");
+        assert_eq!(report.folders[0].status, Status::ExistingSkipped);
+        assert!(report.folders[0].reason.contains("内容が一致しない"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Mirrors the Quint model's `moveRequiresVerifiedNotChanged`: a destination
+    /// edited after verification must not be recycled.
+    #[test]
+    fn verified_file_is_not_moved_when_the_destination_changed() {
+        let root = sandbox("changed-after-verify");
+        let source = root.join("a.txt");
+        std::fs::write(&source, b"payload").unwrap();
+        let dest = root.join("a.txt.copy");
+        std::fs::copy(&source, &dest).unwrap();
+        let mut report = verify(&[source.clone()], &[(source.clone(), dest.clone())]);
+        assert_eq!(report.files[0].status, Status::Verified);
+        std::fs::write(&dest, b"payload changed").unwrap();
+        recycle(&mut report, RecycleOptions::default(), &[]);
+        assert!(source.exists());
+        assert_eq!(report.files[0].status, Status::Changed);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Mirrors the Quint model's "unreadable evidence" path: a corrupt ZIP is
+    /// not treated as an identical copy.
+    #[test]
+    fn skip_existing_is_protected_when_the_zip_cannot_be_read() {
+        let root = sandbox("zip-corrupt");
+        let (folder, zip, plan) = skip_existing_plan(&root);
+        std::fs::write(&zip, b"not a zip").unwrap();
+        let mut report = VerificationReport {
+            skips: plan.skips.clone(),
+            ..VerificationReport::default()
+        };
+        recycle(
+            &mut report,
+            RecycleOptions {
+                allow_skip: true,
+                all_drives_connected: true,
+            },
+            &[],
+        );
+        assert!(folder.exists());
+        assert_eq!(report.folders[0].status, Status::ExistingSkipped);
+        assert!(report.folders[0].reason.contains("比較できない"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
