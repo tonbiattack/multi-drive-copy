@@ -621,7 +621,8 @@ pub fn recycle(
         }
     }
 
-    for result in report.files.iter_mut() {
+    let mut movable: Vec<usize> = Vec::new();
+    for (index, result) in report.files.iter_mut().enumerate() {
         if result.status != Status::Verified {
             continue;
         }
@@ -652,19 +653,48 @@ pub fn recycle(
             result.actions.push("変更: 再検証で不一致".to_string());
             continue;
         }
-        match crate::recycle::move_to_recycle_bin(&result.source) {
+        movable.push(index);
+    }
+
+    // One shell operation for the whole batch is far faster than one
+    // IFileOperation per file. If the batch fails, fall back to per-file moves
+    // so a single bad item does not block the rest.
+    if !movable.is_empty() {
+        let paths: Vec<PathBuf> = movable
+            .iter()
+            .map(|&index| report.files[index].source.clone())
+            .collect();
+        match crate::recycle::move_all_to_recycle_bin(&paths) {
             Ok(()) => {
-                result.status = Status::Moved;
-                result
-                    .actions
-                    .push(format!("ごみ箱へ移動: {}", result.source.display()));
+                for &index in &movable {
+                    let result = &mut report.files[index];
+                    result.status = Status::Moved;
+                    result
+                        .actions
+                        .push(format!("ごみ箱へ移動: {}", result.source.display()));
+                }
             }
-            Err(error) => {
-                result.status = Status::MoveFailed;
-                result.reason = format!("ごみ箱へ移動できません: {error}");
-                result
-                    .actions
-                    .push(format!("移動失敗: {} ({error})", result.source.display()));
+            Err(_) => {
+                for &index in &movable {
+                    match crate::recycle::move_to_recycle_bin(&report.files[index].source) {
+                        Ok(()) => {
+                            let result = &mut report.files[index];
+                            result.status = Status::Moved;
+                            result
+                                .actions
+                                .push(format!("ごみ箱へ移動: {}", result.source.display()));
+                        }
+                        Err(error) => {
+                            let result = &mut report.files[index];
+                            result.status = Status::MoveFailed;
+                            result.reason = format!("ごみ箱へ移動できません: {error}");
+                            result.actions.push(format!(
+                                "移動失敗: {} ({error})",
+                                result.source.display()
+                            ));
+                        }
+                    }
+                }
             }
         }
     }
