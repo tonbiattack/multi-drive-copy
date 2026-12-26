@@ -35,7 +35,7 @@ $msixVersion = ($parts[0..3] -join '.')
 # A running copy locks target\release\mdcw.exe; stop only those two binaries.
 foreach ($name in 'mdcw', 'mdc') {
     Get-Process -Name $name -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path -like '*driveflow-store*' } |
+        Where-Object { $_.Path -and $_.Path -like '*multi-drive-copy*' } |
         Stop-Process -Force -ErrorAction SilentlyContinue
 }
 Start-Sleep -Milliseconds 500
