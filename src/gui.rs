@@ -484,8 +484,14 @@ impl App {
                     .presets
                     .iter()
                     .position(|p| p.name == preset.name);
-                self.status = format!("保存しました: {}", preset.name);
-                let _ = sync_send_to(&self.settings);
+                match sync_send_to(&self.settings) {
+                    Ok(()) => self.status = format!("保存しました: {}", preset.name),
+                    Err(error) => {
+                        self.status = format!(
+                            "保存しましたが「送る」を更新できませんでした: {error}"
+                        )
+                    }
+                }
             }
             Err(error) => self.status = format!("保存できませんでした: {error}"),
         }
@@ -826,7 +832,7 @@ impl App {
                     "プリセットを作る",
                     "保存先の相対パスを決める",
                     "コピー先ドライブを選ぶ",
-                    "「保存して送るを更新」を押す",
+                    "「保存」を押す",
                     "「送る」から 1 回で実行",
                 ]
                 .iter()
@@ -998,10 +1004,11 @@ impl App {
                                 if theme::primary(ui, "保存").clicked() {
                                     self.save_editor();
                                 }
-                                if theme::ghost(ui, "保存して「送る」を更新").clicked() {
-                                    self.save_editor();
-                                    self.status = "「送る」を更新しました。".to_string();
-                                }
+                                ui.label(
+                                    egui::RichText::new("保存すると「送る」の項目も更新されます")
+                                        .font(theme::body(11.5))
+                                        .color(theme::muted_fg()),
+                                );
                             });
                             ui.add_space(6.0);
                             if theme::danger_text(ui, "「送る」項目を削除").clicked() {
