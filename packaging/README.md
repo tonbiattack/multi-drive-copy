@@ -44,11 +44,11 @@ Get-AppxPackage DriveFlow | Remove-AppxPackage   # 後片付け
 
 ## Store 提出時の注意
 
-- `AppxManifest.xml` の `Identity Name` / `Publisher` は、Partner Center でアプリを作成した後に
-  表示される値へ置き換えてください（現在は `DriveFlow` / `CN=DriveFlow` の仮値）
+- `AppxManifest.xml` の `Identity Name` / `Publisher` は予約済みの実値（`tonbiattack.DriveFlow` / `CN=2F14A66E-02DF-43E2-93E0-5C5900B38D2E`）です。Partner Center 側の値と一致させてください
 - 提出する `.msix` は Store が署名し直します。手元で署名する必要はありません
 - `runFullTrust` を宣言しています（「送る」とファイル操作のため）
 - バージョンは `Cargo.toml` の `version` から自動で 4 桁に変換されます
-  （`2.1.0` → `2.1.0.0`）。Store へ出すたびに上げてください
+  （`2.9.0` → `2.9.0.0`）。Store へ出すたびに上げてください
 
-提出の流れは [`../docs/store-publishing.md`](../docs/store-publishing.md) を参照してください。
+提出の流れは [`../docs/store-submission.md`](../docs/store-submission.md)（更新提出）、
+初回の公開準備は [`../docs/store-publishing.md`](../docs/store-publishing.md) を参照してください。

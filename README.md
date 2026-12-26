@@ -46,7 +46,7 @@ Rust 製の単一 exe です（GUI 版 `mdcw.exe` とコンソール版 `mdc.exe
 
 ### Microsoft Store（MSIX）
 
-Store 版は `packaging/` の MSIX として提出します（準備中）。
+Store 版は `packaging/` の MSIX として Microsoft Store で配布しています（Store ID `9MTXT2DWFQSS`）。更新も Store から届きます。
 手元の MSIX を試す場合は、開発者モードを有効にして次のどちらかを使います。
 
 ```powershell
@@ -70,7 +70,7 @@ cd multi-drive-copy
 `Install.ps1` は次を行います。
 
 1. `cargo build --release --locked` でビルド
-2. `mdc.exe` / `mdcw.exe` を `%LOCALAPPDATA%\Programs\MultiDriveCopy` へ配置
+2. `mdc.exe` / `mdcw.exe` を `%LOCALAPPDATA%\Programs\DriveFlow` へ配置
 3. 「送る」に `ドライブに一括コピー`（既定パターンで実行）と `ドライブに一括コピー（設定）` を作成
 4. スタートメニューに `DriveFlow（設定）` を作成
 
@@ -110,7 +110,7 @@ Windows の「送る」は、選んだファイルのパスを 1 本のコマン
 アプリが起動する前に次のエラーが出ます。
 
 ```text
-C:\Users\<ユーザー>\AppData\Local\Programs\MultiDriveCopy\mdcw.exe
+C:\Users\<ユーザー>\AppData\Local\Programs\DriveFlow\mdcw.exe
 ファイル名または拡張子が長すぎます。
 ```
 
@@ -284,7 +284,7 @@ cargo fmt
 | `src/recycle.rs` | ごみ箱への移動 |
 | `packaging/` | MSIX（マニフェスト・ロゴ・ビルドスクリプト） |
 
-Microsoft Store への提出準備は [`docs/store-publishing.md`](docs/store-publishing.md) を参照してください。
+Microsoft Store への更新提出は [`docs/store-submission.md`](docs/store-submission.md)、初回の公開準備は [`docs/store-publishing.md`](docs/store-publishing.md) を参照してください。
 
 ## ライセンス
 

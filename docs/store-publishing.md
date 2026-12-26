@@ -22,7 +22,7 @@ Partner Center 側の作業をまとめます。
 ```xml
 <Identity Name="tonbiattack.DriveFlow"
           Publisher="CN=2F14A66E-02DF-43E2-93E0-5C5900B38D2E"
-          Version="2.1.2.0"
+          Version="2.9.0.0"
           ProcessorArchitecture="x64" />
 ```
 
@@ -129,9 +129,11 @@ winget-pkgs に登録する方法もあります。MSIX の方が更新が楽で
 
 - Windows 10 バージョン 2004（ビルド 19041）以降 / Windows 11
 - x64
-## 現在のパッケージ状態（2026-12-09）
+## 現在のパッケージ状態（2026-12-26、2.9.0）
 
-- 生成物: `packaging/out/DriveFlow_2.5.0_x64.msix`（4,484,650 B）。署名なしで Partner Center にアップロードする。
+- 生成物: `packaging/out/DriveFlow_2.9.0_x64.msix`（4,736,254 B / SHA-256 `D9ACA01B0327974EA1D8886A2E80B37E62B2BCC82A229A5DD10840218272A88F`）。署名なしで Partner Center にアップロードする。
+- 更新提出の手順は [`store-submission.md`](store-submission.md) を参照。
 - アイコン: `packaging/make-assets.ps1` で生成する新しいフォルダ＋矢印ロゴを `packaging/Assets` に同梱済み（44/150/310/ワイド/ストア/スプラッシュ）。アプリ本体の exe アイコンとプロパティも `build.rs`（winres）で埋め込み済み。
-- 提出前チェック: スクリーンショット 4 枚（`assets/screenshots/store-*.png`）、`privacy.html` を Gist に公開して URL を設定、Partner Center の会社アカウント登録と商標確認。
-- 動作確認済み: MSIX を開発モードで登録して起動、`DriveFlow` エイリアスからの SendTo、アンインストール後の再インストール。ハッシュはリリース本文に記載する。
+- 提出前チェック: スクリーンショット 4 枚（`assets/screenshots/store-*.png`）、`privacy.html` を公開して URL を設定、Partner Center の会社アカウント登録と商標確認。
+- 動作確認済み: 2.5.0 時点で MSIX を開発モードで登録して起動、`DriveFlow` エイリアスからの SendTo、アンインストール後の再インストール。2.9.0 の MSIX はマニフェスト検証済み。
+- 2.9.0 の変更点は [`store-listing.md`](store-listing.md) の「このバージョンの新機能（2.9.0）」を参照。
